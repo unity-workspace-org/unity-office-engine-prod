@@ -120,7 +120,7 @@ done
 
 echo "-- branding parity"
 if [ -f "$BRAND" ]; then
-  for marker in 'window.webserver' 'FONT_ALIASES' 'installShapeClipboardFix' 'installPasteImageDownscale'; do
+  for marker in 'window.webserver' 'FONT_ALIASES' 'installShapeClipboardFix' 'installPasteImageDownscale' 'installInsertGraphicDownscale'; do
     if grep -Fq "$marker" "$BRAND"; then
       echo "OK: $marker"
     else

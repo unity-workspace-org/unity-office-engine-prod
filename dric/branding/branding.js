@@ -3758,3 +3758,38 @@ window.addEventListener('message', function(e) {
 	else
 		install();
 })();
+
+// --- INSERT IMAGE DOWNSCALE (FILE PICKER) -----------------------------------
+// The toolbar file input can bypass Map.FileInserter's own prepare step in some
+// editor paths. Patch the handler itself so every graphic insert is downscaled.
+(function installInsertGraphicDownscale() {
+	var attempts = 0;
+	function install() {
+		var FI = window.L && window.L.Map && window.L.Map.FileInserter;
+		if (!FI || !FI.prototype || typeof FI.prototype._sendFile !== 'function' ||
+			typeof window.unityPreparePasteImage !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (FI.prototype.__unityGraphicDownscale) return;
+		FI.prototype.__unityGraphicDownscale = true;
+		var original = FI.prototype._sendFile;
+		FI.prototype._sendFile = function (name, file, type) {
+			if (type !== 'graphic' || !file)
+				return original.call(this, name, file, type);
+			if (file && !file.type && /\.(png|jpe?g|webp|gif|bmp|tiff?|avif)$/i.test(file.name || '')) {
+				var ext = (file.name.match(/\.([^.]+)$/) || [])[1].toLowerCase();
+				var mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : ext === 'bmp' ? 'image/bmp' : 'image/png';
+				file = new File([file], file.name, { type: mime, lastModified: file.lastModified || Date.now() });
+			}
+			window.unityPreparePasteImage(file).then(function (prepared) {
+				original.call(this, name, prepared, type);
+			}.bind(this)).catch(function (error) {
+				try {
+					this._map.fire('error', { msg: error && error.message ? error.message : 'Could not prepare the image.', critical: false });
+				} catch (e) {}
+			}.bind(this));
+		};
+	}
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install); else install();
+})();
