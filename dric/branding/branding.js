@@ -56,6 +56,41 @@
 		install();
 })();
 
+// --- SHAPE HANDLES SVG PLACEHOLDER -----------------------------------------
+// The frame budget skips renderselection, but the handles section still
+// adjusts sectionProperties.svg on every drag. Give it a tiny placeholder so
+// resize/rotate drags do not throw on a null SVG.
+(function installShapeHandlesPlaceholder() {
+	var timer = null;
+	function ensure() {
+		try {
+			var a = window.app;
+			if (!a || !a.sectionContainer || !a.CSections || !a.CSections.ShapeHandlesSection)
+				return;
+			var name = a.CSections.ShapeHandlesSection.name;
+			var section = a.sectionContainer.getSectionWithName ?
+				a.sectionContainer.getSectionWithName(name) : null;
+			if (section && section.sectionProperties && !section.sectionProperties.svg &&
+				typeof section.setSVG === 'function') {
+				section.setSVG('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>');
+			}
+		} catch (e) {}
+	}
+	function start() {
+		if (timer) return;
+		timer = setInterval(ensure, 1000);
+		try {
+			var a = window.app;
+			if (a && a.map && typeof a.map.on === 'function')
+				a.map.on('graphicselection', function () { setTimeout(ensure, 0); setTimeout(ensure, 300); });
+		} catch (e) {}
+	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', start);
+	else
+		start();
+})();
+
 // Collabora CODE forces its welcome feature on in non-home mode. Branding loads
 // before the deferred application bundle, so disable both the automatic modal
 // and its "Latest Updates" menu entry without enabling connection-limited home mode.
