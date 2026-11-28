@@ -1,5 +1,22 @@
 /* (C) Unity Office 2026, All Rights Reserved */
 
+/* Keep editor HTTP/clipboard requests on the document origin.
+ *
+ * The editor shell may be served under office.unity-workspace.com while the
+ * build-time host points at uoffice.unity-workspace.com. The clipboard XHR
+ * then becomes cross-origin and is blocked by CORS, so copying a shape/image
+ * and pasting it failed. Force the HTTP base to the actual document origin;
+ * the WebSocket host remains whatever the shell configured.
+ */
+(function () {
+	try {
+		var origin = window.location && window.location.origin;
+		if (origin && /^https?:/i.test(origin)) {
+			window.webserver = origin;
+		}
+	} catch (e) {}
+})();
+
 // Collabora CODE forces its welcome feature on in non-home mode. Branding loads
 // before the deferred application bundle, so disable both the automatic modal
 // and its "Latest Updates" menu entry without enabling connection-limited home mode.
@@ -1308,9 +1325,8 @@ function applyUnityBranding() {
 		logo.setAttribute('data-cooltip', brandProductName);
 		logo.setAttribute('aria-label', brandProductName);
 		logo.setAttribute('href', unityIsDirect ? (unityBackUrl || '/') : brandProductURL);
-		var brandIcon = '/browser/cc5614c67e/images/dric-icon.png';
-		logo.style.setProperty('--doc-icon-url', "url('" + brandIcon + "')", 'important');
-		logo.style.setProperty('background-image', "url('" + brandIcon + "')", 'important');
+		logo.style.setProperty('--doc-icon-url', "url('images/unity-icon.svg')", 'important');
+		logo.style.setProperty('background-image', "url('images/unity-icon.svg')", 'important');
 		logo.style.setProperty('background-size', '28px 28px', 'important');
 		logo.style.setProperty('background-repeat', 'no-repeat', 'important');
 		logo.style.setProperty('background-position', 'center', 'important');
@@ -1829,7 +1845,8 @@ window.addEventListener('message', function(e) {
 			var text = (node.textContent || '').trim();
 			if (
 				text.indexOf('Unauthorized WOPI host') !== -1 ||
-				text.indexOf('Failed to read document from storage') !== -1
+				text.indexOf('Failed to read document from storage') !== -1 ||
+				text.indexOf('Failed to establish socket connection') !== -1
 			) {
 				var modal = node.closest('.vex-content') || node.closest('.vex') || node.closest('.modal') || node.closest('[role="dialog"]') || node.closest('.jsdialog') || node.closest('.ui-dialog') || node.closest('.cool-dialog') || node;
 				if (modal) {
@@ -2457,6 +2474,13 @@ window.addEventListener('message', function(e) {
 				(domain ? '; domain=' + domain : '') + secure;
 		} catch (e) {}
 	}
+	var FONT_ALIASES = {
+		'khmer os battambang': 'Battambang',
+		'khmer os siemreap': 'Siemreap',
+		'khmer os muol light': 'Moul',
+		'khmer os muol': 'Moul'
+	};
+
 	function normalizeFontName(font) {
 		if (typeof font !== 'string')
 			return '';
@@ -2467,9 +2491,8 @@ window.addEventListener('message', function(e) {
 			font = prefixed[1].trim();
 		if (!font || font.length > 128)
 			return '';
-		// Keep the exact family name so the Recent Fonts entry applies the same
-		// font that the document (and the font box) reports.
-		return font;
+		var alias = FONT_ALIASES[font.toLowerCase()];
+		return alias || font;
 	}
 
 	function translate(text) {
@@ -2638,7 +2661,46 @@ window.addEventListener('message', function(e) {
 			if (firstAll)
 				grid.insertBefore(makeHeader(translate('All Fonts'), 'unity-font-picker-all'), firstAll);
 
-			bindFontEntries(grid);
+			// Recent entries are prepended to the native list. Apply them
+			// directly so their position can never be confused with the
+			// original (unshifted) native entry array.
+			for (var r = 0; r < recentCount && r < entries.length; r++) {
+				(function (entry) {
+					function choose(event) {
+						if (event) {
+							event.preventDefault();
+							event.stopImmediatePropagation();
+						}
+						var font = normalizeFontName((entry.textContent || '').trim());
+						if (!font)
+							return;
+						try {
+							window.JSDialog.CloseDropdown('fontnamecombobox');
+						} catch (e) {}
+						// Close the popup first and let the editor regain focus;
+						// applying while the dropdown owns focus could change the
+						// font box but not the selected text (the "two fonts"
+						// mismatch). Do not write the input manually: the core
+						// command state is the source of truth.
+						window.setTimeout(function () {
+							try {
+								var map = window.app && window.app.map;
+								if (!map || (map.isEditMode && !map.isEditMode()))
+									return;
+								if (map.focus)
+									map.focus();
+								if (map.applyFont)
+									map.applyFont(font);
+							} catch (e) {}
+						}, 0);
+					}
+					entry.addEventListener('click', choose, true);
+					entry.addEventListener('keydown', function (event) {
+						if (event.key === 'Enter' || event.key === ' ')
+							choose(event);
+					}, true);
+				})(entries[r]);
+			}
 		} else {
 			grid.insertBefore(makeHeader(translate('All Fonts'), 'unity-font-picker-all'), first);
 		}
@@ -2715,33 +2777,6 @@ window.addEventListener('message', function(e) {
 		if (J._unityRecentFontsInstalled)
 			return;
 		J._unityRecentFontsInstalled = true;
-
-		// Some toolbar layouts render the font list through the listbox
-		// control rather than JSDialog.OpenDropdown, so header injection alone
-		// does not reach every entry. Watch for font rows and bind them as
-		// soon as they are added, before the user can click.
-		if (!window._unityFontEntryObserver) {
-			try {
-				var bindPending = false;
-				var fontEntryObserver = new MutationObserver(function () {
-					if (bindPending)
-						return;
-					bindPending = true;
-					Promise.resolve().then(function () {
-						bindPending = false;
-						try {
-							if (document.querySelector('[id^="fontnamecombobox-entries"]'))
-								bindFontEntries(document);
-						} catch (e) {}
-					});
-				});
-				fontEntryObserver.observe(document.body, { childList: true, subtree: true });
-				window._unityFontEntryObserver = fontEntryObserver;
-			} catch (e) {}
-			try {
-				bindFontEntries(document);
-			} catch (e) {}
-		}
 
 		// Surface the WebSocket close reason in the browser console. The stock
 		// snackbar only says "server disconnected"; the close code tells us
@@ -3122,7 +3157,7 @@ window.addEventListener('message', function(e) {
 			'<div class="unity-qr-dialog-card" role="dialog" aria-modal="true" aria-label="QR Code">' +
 				'<div class="unity-qr-dialog-title">QR Code</div>' +
 				'<label class="unity-qr-field"><span>URL or text</span>' +
-					'<textarea id="unity-qr-text" rows="3" autocomplete="off"></textarea></label>' +
+					'<textarea id="unity-qr-text" class="ui-textarea jsdialog" rows="3" autocomplete="off"></textarea></label>' +
 				'<label class="unity-qr-field"><span>Type</span>' +
 					'<select id="unity-qr-type"><option value="qr" selected>QR Code</option><option value="barcode">Barcode (advanced)</option></select></label>' +
 				'<div class="unity-qr-row">' +
@@ -3138,6 +3173,21 @@ window.addEventListener('message', function(e) {
 				'</div>' +
 			'</div>';
 		document.body.appendChild(dialog);
+
+		// Collabora installs a document-wide paste/copy/cut handler for the
+		// document canvas. Without this guard, Ctrl+V inside the dialog is
+		// redirected to the document (the text landed in the page behind the
+		// dialog). Keep clipboard events inside our own text fields, and mark
+		// the textarea as an editor input so the core handler ignores it too.
+		var keepClipboardInDialog = function (event) {
+			var target = event.target;
+			if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.tagName === 'SELECT'))
+				event.stopPropagation();
+		};
+		['paste', 'copy', 'cut', 'beforepaste', 'beforecopy', 'beforecut'].forEach(function (type) {
+			dialog.addEventListener(type, keepClipboardInDialog);
+		});
+
 		var cancel = dialog.querySelector('.unity-qr-cancel');
 		var insert = dialog.querySelector('.unity-qr-insert');
 		if (cancel)
@@ -3248,6 +3298,91 @@ window.addEventListener('message', function(e) {
 	else
 		install();
 })();
+/* Shape/image copy inside the document.
+ *
+ * Collabora's large-copy path requests text/html/text/plain from
+ * /cool/clipboard. LibreOffice returns no text flavour for a graphic
+ * selection, so the browser shows "Download Selection" and then reports
+ * "Flavourless selection". The internal clipboard already has the shape
+ * because .uno:Copy ran first. Skip the external download for graphic
+ * selections so Ctrl+C/Ctrl+V works inside the document instead of opening
+ * a dialog that cannot complete.
+ */
+(function installShapeClipboardFix() {
+	var attempts = 0;
+	var installed = false;
+
+	function install() {
+		var map = window.app && window.app.map;
+		var clip = map && map._clip;
+		if (!clip || typeof clip._getHtmlForClipboard !== 'function') {
+			if (++attempts < 100)
+				setTimeout(install, 250);
+			return;
+		}
+		if (installed || clip.__unityShapeClipboardFix)
+			return;
+		installed = true;
+		clip.__unityShapeClipboardFix = true;
+		var originalGetHtml = clip._getHtmlForClipboard;
+		clip._getHtmlForClipboard = function () {
+			try {
+				if (typeof GraphicSelection !== 'undefined' &&
+					GraphicSelection.hasActiveSelection() &&
+					this._selectionType !== 'text') {
+					return this._getStubHtml();
+				}
+			} catch (e) {}
+			return originalGetHtml.apply(this, arguments);
+		};
+
+		// The clipboard stub carries the document WOPISrc plus a rotating
+		// clipboard Tag. The Tag changes between copy and paste, so the core
+		// treats a paste in the same document as a transfer from another
+		// server and tries to download it again (which can be CORS-blocked).
+		// Compare the stable WOPI file id instead; if it matches, paste from
+		// the internal clipboard.
+		var originalPaste = clip.dataTransferToDocument;
+		clip.dataTransferToDocument = function (dataTransfer, preferInternal, htmlText, usePasteKeyEvent) {
+			if (preferInternal && htmlText) {
+				try {
+					var meta = this._getMetaOrigin(htmlText, '<div id="meta-origin" data-coolorigin="');
+					if (meta) {
+						var decodeLayers = function (value) {
+							var current = String(value || '');
+							for (var i = 0; i < 3; i++) {
+								try {
+									var next = decodeURIComponent(current);
+									if (next === current) break;
+									current = next;
+								} catch (e) { break; }
+							}
+							return current;
+						};
+						var metaUrl = new URL(meta, window.location.href);
+						var sourcePath = decodeLayers(metaUrl.searchParams.get('WOPISrc') || '');
+						var currentPath = decodeLayers(this._map && this._map.options && this._map.options.doc || '');
+						var sourceMatch = sourcePath.match(/wopi\/files\/([^?/]+)/);
+						var currentMatch = currentPath.match(/wopi\/files\/([^?/]+)/);
+						var sourceId = sourceMatch ? sourceMatch[1] : '';
+						var currentId = currentMatch ? currentMatch[1] : '';
+						if (sourceId && currentId && sourceId === currentId) {
+							this._doInternalPaste(this._map, usePasteKeyEvent);
+							return true;
+						}
+					}
+				} catch (e) {}
+			}
+			return originalPaste.apply(this, arguments);
+		};
+	}
+
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
 /* --- DIRECT-EDITOR RENAME SYNC -------------------------------------------
  * In direct mode this page *is* the editor (there is no Next.js wrapper), so
  * the React rename hook never runs here. The dashboard publishes a rename to

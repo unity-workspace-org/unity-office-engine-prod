@@ -72,6 +72,68 @@ else
   fail=1
 fi
 
+echo "-- runtime config"
+COOLWSD_XML="$INSTDIR/etc/coolwsd/coolwsd.xml"
+COOLKIT_XCU="$INSTDIR/etc/coolwsd/coolkitconfig.xcu"
+FC_LOCAL="$INSTDIR/opt/collaboraoffice/share/fonts/truetype/fc_local.conf"
+KHCONF="$INSTDIR/etc/fonts/conf.d/99-unity-office-khmer.conf"
+for f in "$COOLWSD_XML" "$COOLKIT_XCU" "$FC_LOCAL" "$KHCONF"; do
+  if [ -f "$f" ]; then
+    echo "OK: $(basename "$f") present"
+  else
+    echo "WARN: $(basename "$f") missing"
+    fail=1
+  fi
+done
+if [ -f "$COOLWSD_XML" ] && grep -Fq 'style-src' "$COOLWSD_XML"; then
+  echo "OK: custom CSP present"
+else
+  echo "WARN: custom CSP missing from coolwsd.xml"
+  fail=1
+fi
+if [ -f "$COOLKIT_XCU" ] && grep -Fq 'Khmer Digital' "$COOLKIT_XCU"; then
+  echo "OK: Khmer default fonts present"
+else
+  echo "WARN: Khmer default fonts missing from coolkitconfig.xcu"
+  fail=1
+fi
+if [ -f "$KHCONF" ] && grep -Fq 'Caveat' "$KHCONF"; then
+  echo "OK: Khmer/Latin fallback aliases present"
+else
+  echo "WARN: fallback aliases missing"
+  fail=1
+fi
+
+echo "-- Khmer fonts"
+for font in Battambang-Regular.ttf KantumruyPro.ttf Moul-Regular.ttf \
+            Siemreap.ttf KhmerOSMuolLight.ttf KhmerOSSiemreap.ttf \
+            "Khmer MN.ttc" "Khmer Sangam MN.ttf" TacteingA.ttf; do
+  if [ -f "$INSTDIR/opt/collaboraoffice/share/fonts/truetype/$font" ]; then
+    echo "OK: $font"
+  else
+    echo "WARN: missing $font"
+    fail=1
+  fi
+done
+
+echo "-- branding parity"
+if [ -f "$BRAND" ]; then
+  for marker in 'window.webserver' 'FONT_ALIASES' 'installShapeClipboardFix'; do
+    if grep -Fq "$marker" "$BRAND"; then
+      echo "OK: $marker"
+    else
+      echo "WARN: $marker missing from branding.js"
+      fail=1
+    fi
+  done
+fi
+if [ -f "$INSTDIR/usr/share/coolwsd/browser/dist/images/unity-icon.svg" ]; then
+  echo "OK: unity-icon.svg present"
+else
+  echo "WARN: unity-icon.svg missing"
+  fail=1
+fi
+
 if [ "$fail" = "1" ]; then
   echo "Verification completed with warnings."
   exit 1

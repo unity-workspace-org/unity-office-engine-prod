@@ -22,6 +22,8 @@ Makefile.in
 coolkitconfig.xcu
 coolwsd.spec
 coolwsd.xml
+!dric/coolwsd/coolwsd.xml
+!dric/coolwsd/coolkitconfig.xcu
 aclocal.m4
 autom4te.cache
 coda.xcarchive
