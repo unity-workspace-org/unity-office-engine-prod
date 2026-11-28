@@ -156,6 +156,12 @@ else
   echo "WARN: cool-branded.html is stale or still contains template placeholders"
   fail=1
 fi
+if grep -Fq '<base href="/browser/cc5614c67e/"' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null; then
+  echo "OK: cool-branded.html has the engine base URL"
+else
+  echo "WARN: cool-branded.html is missing its base URL"
+  fail=1
+fi
 if grep -Fq 'Failed to establish socket connection' "$INSTDIR/usr/share/coolwsd/browser/dist/branding.js" 2>/dev/null; then
   echo "WARN: socket-error redirect still present in branding.js"
   fail=1
