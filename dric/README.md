@@ -91,6 +91,19 @@ IMAGE_REPO=ghcr.io/unity-workspace-org/uoffice-engine \
 IMAGE_TAG=dev PUSH_IMAGE=1 ./dric/build.sh
 ```
 
+### Production profile
+
+Use the production wrapper for the real image:
+
+```sh
+IMAGE_TAG=<sha> ./dric/build-production.sh
+```
+
+It sets `DISTRO=CPLinux-LOKit` (translations, merged libraries, no debug),
+pushes `uoffice-engine:<sha>`, and runs `dric/verify-production.sh`.
+
+`CPLinux-LOKit-Dev` is for validation only.
+
 The script:
 
 1. Configures the engine with `--with-distro="$DISTRO"` and
