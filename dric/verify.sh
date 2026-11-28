@@ -149,10 +149,11 @@ else
   fail=1
 fi
 if grep -Fq '/browser/cc5614c67e/branding.js' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null &&
-   ! grep -Fq 'branding-202611' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null; then
-  echo "OK: cool-branded.html uses source branding"
+   ! grep -Fq 'branding-202611' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null &&
+   ! grep -Fq '%BROWSER_VIEWPORT%' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null; then
+  echo "OK: cool-branded.html uses source branding and is fully substituted"
 else
-  echo "WARN: cool-branded.html still references overlay branding"
+  echo "WARN: cool-branded.html is stale or still contains template placeholders"
   fail=1
 fi
 if grep -Fq 'Failed to establish socket connection' "$INSTDIR/usr/share/coolwsd/browser/dist/branding.js" 2>/dev/null; then
