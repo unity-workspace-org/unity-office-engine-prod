@@ -91,6 +91,64 @@
 		start();
 })();
 
+// --- SAME-ORIGIN WEBSOCKET --------------------------------------------------
+// The editor shell can be served from the portal host (office...) while the
+// build-time data-host points at uoffice.... coolwsd rejects a cross-origin
+// WebSocket upgrade unless the URL carries a top-level WOPI access_token, so
+// the editor loops on close code 1006. Keep the editor socket on the page
+// origin (the ingress routes /cool to the engine) and forward the token.
+(function installSameOriginWebSocket() {
+	var Native = window.WebSocket;
+	if (!Native)
+		return;
+
+	function tokenFrom(url) {
+		try {
+			var u = new URL(url, window.location.href);
+			var t = u.searchParams.get('access_token');
+			if (t)
+				return t;
+			var src = u.searchParams.get('WOPISrc') || '';
+			for (var i = 0; i < 3; i++) {
+				var m = /[?&]access_token=([^&]+)/.exec(src);
+				if (m) {
+					try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+				}
+				try { src = decodeURIComponent(src); } catch (e) { break; }
+			}
+		} catch (e) {}
+		return '';
+	}
+
+	function rewrite(raw) {
+		try {
+			if (typeof raw !== 'string' || raw.indexOf('/cool/') < 0)
+				return raw;
+			var u = new URL(raw, window.location.href);
+			if (!u.searchParams.get('WOPISrc'))
+				return raw;
+			var token = tokenFrom(raw);
+			if (token && !u.searchParams.get('access_token'))
+				u.searchParams.set('access_token', token);
+			if (u.host !== window.location.host) {
+				u.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+				u.host = window.location.host;
+			}
+			return u.toString();
+		} catch (e) {
+			return raw;
+		}
+	}
+
+	function Wrapped(url, protocols) {
+		var fixed = rewrite(String(url));
+		return protocols === undefined ? new Native(fixed) : new Native(fixed, protocols);
+	}
+	Wrapped.prototype = Native.prototype;
+	['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k) { Wrapped[k] = Native[k]; });
+	try { window.WebSocket = Wrapped; } catch (e) {}
+})();
+
 // Collabora CODE forces its welcome feature on in non-home mode. Branding loads
 // before the deferred application bundle, so disable both the automatic modal
 // and its "Latest Updates" menu entry without enabling connection-limited home mode.
