@@ -24,24 +24,26 @@ else
 fi
 
 echo "-- installed engine"
-LIB="$INSTDIR/opt/collaboraoffice/program/libmergedlo.so"
-if [ -f "$LIB" ]; then
-  if strings "$LIB" | grep -Fq "$PRODUCT_NAME"; then
-    echo "OK: $PRODUCT_NAME found in libmergedlo.so"
+# Split builds keep the product name in configure/version metadata rather than
+# in soffice.bin (a tiny loader) or libmergedlo.so (absent unless merged-libs
+# are enabled). Treat the binary search as informational; the configure check
+# above is authoritative.
+found_product=0
+for candidate in libmergedlo.so libsofficeapp.so soffice.bin; do
+  candidate="$INSTDIR/opt/collaboraoffice/program/$candidate"
+  if [ -f "$candidate" ] && strings "$candidate" | grep -Fq "$PRODUCT_NAME"; then
+    echo "OK: $PRODUCT_NAME found in $(basename "$candidate")"
+    found_product=1
+    break
+  fi
+done
+if [ "$found_product" = "0" ]; then
+  if [ -f "$INSTDIR/opt/collaboraoffice/program/soffice.bin" ]; then
+    echo "INFO: $PRODUCT_NAME is configured but not embedded in split binaries"
   else
-    echo "WARN: $PRODUCT_NAME not found in libmergedlo.so"
+    echo "WARN: no installed engine binary under $INSTDIR"
     fail=1
   fi
-elif [ -f "$INSTDIR/opt/collaboraoffice/program/soffice.bin" ]; then
-  if strings "$INSTDIR/opt/collaboraoffice/program/soffice.bin" | grep -Fq "$PRODUCT_NAME"; then
-    echo "OK: $PRODUCT_NAME found in soffice.bin"
-  else
-    echo "WARN: $PRODUCT_NAME not found in soffice.bin"
-    fail=1
-  fi
-else
-  echo "WARN: no installed engine binary under $INSTDIR"
-  fail=1
 fi
 
 echo "-- core build id"

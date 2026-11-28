@@ -23,6 +23,7 @@ packages:
   - ccache
   - git
   - make
+  - rsync
   - autoconf
   - automake
   - libtool
