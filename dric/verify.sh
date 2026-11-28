@@ -141,6 +141,26 @@ else
   echo "WARN: branding-assets/cool-branded.html missing"
   fail=1
 fi
+if grep -Fq 'branding.css' "$INSTDIR/usr/share/coolwsd/browser/dist/cool.html" &&
+   grep -Fq 'branding.js' "$INSTDIR/usr/share/coolwsd/browser/dist/cool.html"; then
+  echo "OK: branding wired into cool.html"
+else
+  echo "WARN: branding not wired into cool.html"
+  fail=1
+fi
+if grep -Fq '/browser/cc5614c67e/branding.js' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null &&
+   ! grep -Fq 'branding-202611' "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" 2>/dev/null; then
+  echo "OK: cool-branded.html uses source branding"
+else
+  echo "WARN: cool-branded.html still references overlay branding"
+  fail=1
+fi
+if grep -Fq 'Failed to establish socket connection' "$INSTDIR/usr/share/coolwsd/browser/dist/branding.js" 2>/dev/null; then
+  echo "WARN: socket-error redirect still present in branding.js"
+  fail=1
+else
+  echo "OK: socket-error redirect removed"
+fi
 
 if [ "$fail" = "1" ]; then
   echo "Verification completed with warnings."

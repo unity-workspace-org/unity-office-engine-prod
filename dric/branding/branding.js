@@ -1845,8 +1845,7 @@ window.addEventListener('message', function(e) {
 			var text = (node.textContent || '').trim();
 			if (
 				text.indexOf('Unauthorized WOPI host') !== -1 ||
-				text.indexOf('Failed to read document from storage') !== -1 ||
-				text.indexOf('Failed to establish socket connection') !== -1
+				text.indexOf('Failed to read document from storage') !== -1
 			) {
 				var modal = node.closest('.vex-content') || node.closest('.vex') || node.closest('.modal') || node.closest('[role="dialog"]') || node.closest('.jsdialog') || node.closest('.ui-dialog') || node.closest('.cool-dialog') || node;
 				if (modal) {

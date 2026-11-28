@@ -25,6 +25,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PRODUCT_NAME="${PRODUCT_NAME:-Office Engine}"
+SHELL_HASH="${SHELL_HASH:-cc5614c67e}"
 DISTRO="${DISTRO:-CPLinux-LOKit}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)}"
 IMAGE_REPO="${IMAGE_REPO:-ghcr.io/unity-workspace-org/uoffice-engine}"
@@ -126,7 +127,24 @@ if [ "$SKIP_STAGE" != "1" ]; then
   cp "$ROOT/dric/branding/branding.js" "$DIST/branding.js"
   cp "$ROOT/dric/branding/branding.css" "$DIST/branding.css"
   mkdir -p "$DIST/branding-assets"
-  cp -a "$ROOT/dric/branding/branding-assets/." "$DIST/branding-assets/"
+
+  note "wiring branding into cool.html"
+  python3 - "$DIST/cool.html" "$DIST/branding-assets/cool-branded.html" "$SHELL_HASH" <<'PY'
+import sys
+from pathlib import Path
+cool = Path(sys.argv[1])
+branded = Path(sys.argv[2])
+shell_hash = sys.argv[3]
+s = cool.read_text()
+css = '<!--%BRANDING_CSS%-->'
+js = '<!--%BRANDING_JS%-->'
+if css not in s or js not in s:
+    raise SystemExit('branding placeholders missing from cool.html')
+s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css" />')
+s = s.replace(js, '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js"></script>')
+cool.write_text(s)
+branded.write_text(s.replace('%SERVICE_ROOT%/browser/%VERSION%/', f'/browser/{shell_hash}/'))
+PY
   mkdir -p "$DIST/images"
   cp -a "$ROOT/dric/branding/images/." "$DIST/images/"
   if [ -f "$ROOT/dric/branding/favicon.ico" ]; then
