@@ -17,6 +17,45 @@
 	} catch (e) {}
 })();
 
+// --- WEBSOCKET FRAME BUDGET ------------------------------------------------
+// The public edge (Cloudflare) drops WebSocket messages larger than ~128 KB
+// with a 1006 close. Two editor defaults exceed that budget:
+//   1. 256 px tiles of a bitmap can exceed 128 KB in one delta message.
+//   2. The shape-selection SVG embeds the whole bitmap (hundreds of KB).
+// Use 128 px tiles (same visual result, smaller messages) and skip the
+// shape-selection SVG. The iOS app already skips that request for tdf#123874;
+// selection handles and all editing commands keep working.
+(function initFrameBudget() {
+	try {
+		Object.defineProperty(window, 'tileSize', {
+			configurable: true,
+			get: function () { return 128; },
+			set: function () {}
+		});
+	} catch (e) {}
+
+	var attempts = 0;
+	function install() {
+		var a = window.app;
+		if (!a || !a.socket || typeof a.socket.sendMessage !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (a.socket.__unityFrameBudget) return;
+		a.socket.__unityFrameBudget = true;
+		var original = a.socket.sendMessage.bind(a.socket);
+		a.socket.sendMessage = function (msg) {
+			if (typeof msg === 'string' && msg.indexOf('rendershapeselection') === 0)
+				return;
+			return original(msg);
+		};
+	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
 // Collabora CODE forces its welcome feature on in non-home mode. Branding loads
 // before the deferred application bundle, so disable both the automatic modal
 // and its "Latest Updates" menu entry without enabling connection-limited home mode.
