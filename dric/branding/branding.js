@@ -3668,3 +3668,93 @@ window.addEventListener('message', function(e) {
         if (event.key === 'Escape') setSuppressed(false);
     }, true);
 })();
+
+// --- PASTED IMAGE DOWNSCALE -------------------------------------------------
+// Insert > Image is handled by Map.FileInserter, which downscales. Pasting an
+// image bypasses that path and sends the full bitmap over the WebSocket, which
+// can reset a large session. Downscale at the clipboard sink as well.
+(function installPasteImageDownscale() {
+	var MAX_DIM = 720;
+	var MAX_BYTES = 10 * 1024 * 1024;
+	var MAX_INPUT = 25 * 1024 * 1024;
+
+	function loadImage(file) {
+		return new Promise(function (resolve, reject) {
+			if (window.createImageBitmap) {
+				window.createImageBitmap(file).then(resolve, reject);
+				return;
+			}
+			var url = URL.createObjectURL(file);
+			var img = new Image();
+			img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+			img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read the image.')); };
+			img.src = url;
+		});
+	}
+
+	function prepare(file) {
+		if (!file || !file.type || !/^image\//i.test(file.type) || /^image\/svg\+xml/i.test(file.type))
+			return Promise.resolve(file);
+		if (file.size > MAX_INPUT)
+			return Promise.reject(new Error('The image is too large. Maximum size is 25 MB.'));
+		return loadImage(file).then(function (image) {
+			var width = image.width || image.naturalWidth;
+			var height = image.height || image.naturalHeight;
+			var largest = Math.max(width, height);
+			var scale = Math.min(1, MAX_DIM / largest);
+			if (scale >= 1 && file.size <= MAX_BYTES)
+				return file;
+			var canvas = document.createElement('canvas');
+			canvas.width = Math.max(1, Math.round(width * scale));
+			canvas.height = Math.max(1, Math.round(height * scale));
+			var context = canvas.getContext('2d');
+			if (!context)
+				throw new Error('Could not resize the image.');
+			context.drawImage(image, 0, 0, canvas.width, canvas.height);
+			var type = /^image\/(jpeg|webp)$/i.test(file.type) ? file.type : 'image/png';
+			return new Promise(function (resolve, reject) {
+				canvas.toBlob(function (blob) {
+					if (!blob) { reject(new Error('Could not resize the image.')); return; }
+					if (blob.size > MAX_BYTES) { reject(new Error('The image is too large. Maximum size is 10 MB.')); return; }
+					var name = (file.name || 'image').replace(/\.[^.]+$/, '') + (type === 'image/png' ? '.png' : type === 'image/webp' ? '.webp' : '.jpg');
+					resolve(new File([blob], name, { type: type, lastModified: Date.now() }));
+				}, type, 0.85);
+			});
+		});
+	}
+
+	window.unityPreparePasteImage = prepare;
+
+	var attempts = 0;
+	function install() {
+		var clip = window.app && window.app.map && window.app.map._clip;
+		if (!clip || typeof clip._pasteTypedBlob !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (clip.__unityPasteImageFix) return;
+		clip.__unityPasteImageFix = true;
+		var original = clip._pasteTypedBlob;
+		clip._pasteTypedBlob = function (fileType, fileBlob) {
+			if (!fileType || !/^image\//i.test(fileType))
+				return original.call(this, fileType, fileBlob);
+			var file = new File([fileBlob], 'pasted-image', { type: fileType });
+			prepare(file).then(function (prepared) {
+				return prepared.arrayBuffer().then(function (buffer) {
+					original.call(clip, prepared.type, buffer);
+				});
+			}).catch(function (error) {
+				try {
+					window.app.map.fire('error', {
+						msg: error && error.message ? error.message : 'Could not prepare the image.',
+						critical: false
+					});
+				} catch (e) {}
+			});
+		};
+	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
