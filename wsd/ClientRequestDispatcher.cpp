@@ -2533,6 +2533,21 @@ bool ClientRequestDispatcher::handlePostRequest(const RequestDetails& requestDet
     {
         LOG_INF("Insert file request.");
 
+        // Images and other inserted objects go through this endpoint. Prevent
+        // oversized uploads from reaching the kit and exhausting a child.
+        constexpr std::size_t MaxInsertFileSize = 12 * 1024 * 1024;
+        if (request.getContentLength() != Poco::Net::HTTPMessage::UNKNOWN_CONTENT_LENGTH &&
+            request.getContentLength() > MaxInsertFileSize)
+        {
+            LOG_WRN("Rejecting oversized insertfile request: " << request.getContentLength()
+                                                               << " bytes");
+            http::Response httpResponse(http::StatusCode::PayloadTooLarge);
+            httpResponse.setContentLength(0);
+            socket->sendAndShutdown(httpResponse);
+            socket->ignoreInput();
+            return true;
+        }
+
         ConvertToPartHandler handler;
         Poco::Net::HTMLForm form(request, message, handler);
 

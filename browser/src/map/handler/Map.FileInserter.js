@@ -9,6 +9,63 @@ window.L.Map.mergeOptions({
 	fileInserter: true
 });
 
+var UNITY_GRAPHIC_MAX_DIMENSION = 720;
+var UNITY_GRAPHIC_MAX_BYTES = 10 * 1024 * 1024;
+var UNITY_GRAPHIC_MAX_INPUT_BYTES = 25 * 1024 * 1024;
+
+function unityLoadGraphic(file) {
+	return new Promise(function (resolve, reject) {
+		var url = window.URL.createObjectURL(file);
+		var image = new Image();
+		image.onload = function () {
+			window.URL.revokeObjectURL(url);
+			resolve(image);
+		};
+		image.onerror = function () {
+			window.URL.revokeObjectURL(url);
+			reject(new Error(_('Could not read the image.')));
+		};
+		image.src = url;
+	});
+}
+
+async function unityPrepareGraphic(file) {
+	if (!file || !file.type || !/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+		if (file && file.size > UNITY_GRAPHIC_MAX_BYTES)
+			throw new Error(_('The image is too large. Maximum size is 10 MB.'));
+		return file;
+	}
+	if (file.size > UNITY_GRAPHIC_MAX_INPUT_BYTES)
+		throw new Error(_('The image is too large. Maximum size is 25 MB.'));
+
+	var image = await unityLoadGraphic(file);
+	var largest = Math.max(image.width, image.height);
+	var scale = Math.min(1, UNITY_GRAPHIC_MAX_DIMENSION / largest);
+	if (scale >= 1 && file.size <= UNITY_GRAPHIC_MAX_BYTES)
+		return file;
+
+	var canvas = document.createElement('canvas');
+	canvas.width = Math.max(1, Math.round(image.width * scale));
+	canvas.height = Math.max(1, Math.round(image.height * scale));
+	var context = canvas.getContext('2d');
+	if (!context)
+		throw new Error(_('Could not resize the image.'));
+	context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+	var outputType = file.type.toLowerCase() === 'image/png' ? 'image/png' : 'image/jpeg';
+	var blob = await new Promise(function (resolve) {
+		canvas.toBlob(resolve, outputType, 0.85);
+	});
+	if (!blob)
+		throw new Error(_('Could not resize the image.'));
+	if (blob.size > UNITY_GRAPHIC_MAX_BYTES)
+		throw new Error(_('The image is too large. Maximum size is 10 MB.'));
+
+	var name = file.name || ('image.' + (outputType === 'image/png' ? 'png' : 'jpg'));
+	name = name.replace(/\.[^.]+$/, '') + (outputType === 'image/png' ? '.png' : '.jpg');
+	return new File([blob], name, { type: outputType, lastModified: Date.now() });
+}
+
 window.L.Map.FileInserter = window.L.Handler.extend({
 
 	initialize: function (map) {
@@ -131,6 +188,18 @@ window.L.Map.FileInserter = window.L.Handler.extend({
 		var map = this._map;
 		var sectionContainer = app.sectionContainer;
 		var url = this.getWopiUrl(map);
+
+		if (type === 'graphic') {
+			try {
+				file = await unityPrepareGraphic(file);
+			} catch (error) {
+				map.fire('error', {
+					msg: error && error.message ? error.message : _('Could not prepare the image.'),
+					critical: false
+				});
+				return;
+			}
+		}
 
 		var size;
 
