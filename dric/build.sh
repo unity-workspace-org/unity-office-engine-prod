@@ -125,6 +125,8 @@ if [ "$SKIP_STAGE" != "1" ]; then
   note "installing Office Engine branding"
   cp "$ROOT/dric/branding/branding.js" "$DIST/branding.js"
   cp "$ROOT/dric/branding/branding.css" "$DIST/branding.css"
+  mkdir -p "$DIST/branding-assets"
+  cp -a "$ROOT/dric/branding/branding-assets/." "$DIST/branding-assets/"
   mkdir -p "$DIST/images"
   cp -a "$ROOT/dric/branding/images/." "$DIST/images/"
   if [ -f "$ROOT/dric/branding/favicon.ico" ]; then

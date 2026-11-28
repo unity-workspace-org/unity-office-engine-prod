@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html ><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<!--
+  SPDX-License-Identifier: MPL-2.0
+
+  Copyright the Collabora Online contributors.
+  Copyright Collabora Productivity Limited.
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+<title>Online Editor</title>
+<meta charset="utf-8">
+
+  
+
+
+<meta name="previewImg" content="data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyMDAgMjAwJz4KICAgPGNpcmNsZSB0cmFuc2Zvcm09J3JvdGF0ZSgwKScgdHJhbnNmb3JtLW9yaWdpbj0nY2VudGVyJyBmaWxsPSdub25lJyBzdHJva2U9JyNCNkI2QjYnIHN0cm9rZS13aWR0aD0nMTUnIHN0cm9rZS1saW5lY2FwPSdyb3VuZCcgc3Ryb2tlLWRhc2hhcnJheT0nMjMwIDEwMDAnIHN0cm9rZS1kYXNob2Zmc2V0PScwJyBjeD0nMTAwJyBjeT0nMTAwJyByPSc3MCc+CiAgICAgPGFuaW1hdGVUcmFuc2Zvcm0KICAgICAgICAgYXR0cmlidXRlTmFtZT0ndHJhbnNmb3JtJwogICAgICAgICB0eXBlPSdyb3RhdGUnCiAgICAgICAgIGZyb209JzAnCiAgICAgICAgIHRvPSczNjAnCiAgICAgICAgIGR1cj0nMicKICAgICAgICAgcmVwZWF0Q291bnQ9J2luZGVmaW5pdGUnPgogICAgICA8L2FuaW1hdGVUcmFuc2Zvcm0+CiAgIDwvY2lyY2xlPgo8L3N2Zz4=">
+<meta name="previewSmile" content="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGhlaWdodD0iMjRweCIgdmlld0JveD0iMCAtOTYwIDk2MCA5NjAiIHdpZHRoPSIyNHB4IiBmaWxsPSIjNWY2MzY4Ij48cGF0aCBkPSJtNDI0LTI5NiAyODItMjgyLTU2LTU2LTIyNiAyMjYtMTE0LTExNC01NiA1NiAxNzAgMTcwWm01NiAyMTZxLTgzIDAtMTU2LTMxLjVUMTk3LTE5N3EtNTQtNTQtODUuNS0xMjdUODAtNDgwcTAtODMgMzEuNS0xNTZUMTk3LTc2M3E1NC01NCAxMjctODUuNVQ0ODAtODgwcTgzIDAgMTU2IDMxLjVUNzYzLTc2M3E1NCA1NCA4NS41IDEyN1Q4ODAtNDgwcTAgODMtMzEuNSAxNTZUNzYzLTE5N3EtNTQgNTQtMTI3IDg1LjVUNDgwLTgwWm0wLTgwcTEzNCAwIDIyNy05M3Q5My0yMjdxMC0xMzQtOTMtMjI3dC0yMjctOTNxLTEzNCAwLTIyNyA5M3QtOTMgMjI3cTAgMTM0IDkzIDIyN3QyMjcgOTNabTAtMzIwWiIvPjwvc3ZnPg==">
+
+
+  <input type="hidden" id="init-welcome-url" value="https://rating.collaboraonline.com/Welcome/welcome.html" />
+  <input type="hidden" id="init-feedback-url" value="https://rating.collaboraonline.com/Rate/feedback.html" />
+  <input type="hidden" id="init-accessibility-statement-url" value="" />
+  <input type="hidden" id="init-buy-product-url" value="" />
+  <input type="hidden" id="init-app-type" value="browser" />
+  <input type="hidden" id="init-css-vars" value="" />
+  <input type="hidden" id="init-product-branding-url" value="" />
+  <input type="hidden" id="init-product-branding-name" value="" />
+  <input type="hidden" id="init-logo-url" value="" />
+
+
+
+<input type="hidden" id="init-uri-prefix" value="/browser/cc5614c67e/" />
+<input type="hidden" id="init-branding-name" value="" />
+
+
+
+
+
+
+
+
+
+
+
+<link rel="stylesheet" href="/browser/cc5614c67e/bundle-20261120-26.css" />
+<!-- Cloudflare's cache key for this host ignores query strings, so a ?v= bump
+     alone still serves the old file. Keep these versioned copies in sync with
+     branding.js / branding.css when changing the overlay. -->
+<link rel="stylesheet" href="/browser/cc5614c67e/branding-20261120-26.css?v=20261120-26" />
+<link rel="localizations" href="/browser/cc5614c67e/l10n/localizations.json" type="application/vnd.oftn.l10n+json"/>
+   <link rel="localizations" href="/browser/cc5614c67e/l10n/help-localizations.json" type="application/vnd.oftn.l10n+json"/>
+   <link rel="localizations" href="/browser/cc5614c67e/l10n/uno-localizations.json" type="application/vnd.oftn.l10n+json"/>
+
+<script src="/browser/cc5614c67e/qrcode-1.4.4.min.js"></script>
+<script src="/browser/cc5614c67e/branding-20261128-4.js?v=20261128-4"></script>
+<script>
+// The cached -5 overlay predates the id-query fallback. Direct mode rewrites
+// the address bar to ?id=udrive_... and may drop WOPISrc, which made Save As
+// think the document was a local draft. Add the fallback without changing the
+// cached overlay path.
+(function () {
+    var previous = window.getUnityFileId;
+    window.getUnityFileId = function () {
+        var value = typeof previous === 'function' ? previous() : '';
+        if (value) return value;
+        try {
+            var params = new URLSearchParams(window.location.search);
+            var id = params.get('id') || params.get('file') || params.get('doc') || '';
+            if (id.indexOf('udrive_') === 0 || id.indexOf('draft_') === 0) {
+                return decodeURIComponent(id);
+            }
+        } catch (e) {}
+        return '';
+    };
+})();
+
+// Save As in direct mode should give the user a local copy (Finder/Downloads),
+// not silently create another Drive document. This overrides the cached -5
+// handler, which always called /api/documents/save-as for udrive_ files.
+window.unityDirectSaveAs = function () {
+    var currentName = (typeof window.getUnityCurrentDocName === 'function')
+        ? window.getUnityCurrentDocName()
+        : 'document.docx';
+    var dot = currentName.lastIndexOf('.');
+    var dlFormat = dot > 0 ? currentName.slice(dot + 1).toLowerCase() : 'docx';
+    var fileId = (typeof window.getUnityFileId === 'function') ? window.getUnityFileId() : '';
+
+    try { window.app.map.sendUnoCommand('.uno:Save'); } catch (e) {}
+
+    function downloadWithBrowser() {
+        try {
+            window.app.map.downloadAs(currentName, dlFormat);
+        } catch (e) {
+            window.alert('Could not start the download. Use File > Export As or Download instead.');
+        }
+    }
+
+    // Chrome/Edge support a real native save dialog (Finder on macOS). Ask for
+    // the destination first, while the click still counts as user activation,
+    // then write the freshly saved document bytes to it.
+    if (window.showSaveFilePicker && fileId) {
+        window.showSaveFilePicker({ suggestedName: currentName })
+            .then(function (handle) {
+                return new Promise(function (resolve) { setTimeout(resolve, 1000); })
+                    .then(function () {
+                        return fetch('/api/wopi/files/' + encodeURIComponent(fileId) + '/contents', {
+                            credentials: 'same-origin',
+                            cache: 'no-store'
+                        });
+                    })
+                    .then(function (res) {
+                        if (!res.ok) throw new Error('Could not read the saved document (' + res.status + ')');
+                        return res.blob();
+                    })
+                    .then(function (blob) {
+                        return handle.createWritable().then(function (writable) {
+                            return writable.write(blob).then(function () { return writable.close(); });
+                        });
+                    })
+                    .catch(function (err) {
+                        if (err && err.name === 'AbortError') return;
+                        window.alert(err && err.message ? err.message : 'Save As failed');
+                    });
+            })
+            .catch(function (err) {
+                if (err && err.name === 'AbortError') return;
+                downloadWithBrowser();
+            });
+        return;
+    }
+
+    downloadWithBrowser();
+};
+</script>
+<style>
+/* Broad context-menu list reset: the table menu can be a native ui-menu or
+   jsdialog menu, not the jQuery context-menu-list. Keep these rules inline so
+   they arrive with cool.html without introducing another cacheable asset. */
+.context-menu-list, .context-menu-list *,
+.ui-menu, .ui-menu *,
+#jsd-context-menu-entries, #jsd-context-menu-entries * {
+    list-style: none !important;
+    list-style-type: none !important;
+}
+.context-menu-list li::marker,
+.ui-menu li::marker,
+#jsd-context-menu-entries li::marker {
+    content: '' !important;
+    color: transparent !important;
+    font-size: 0 !important;
+}
+.context-menu-item > .context-menu-list,
+.context-menu-list .context-menu-list {
+    position: absolute !important;
+    left: calc(100% + 6px) !important;
+    top: -6px !important;
+    z-index: 10000 !important;
+    margin: 0 !important;
+}
+.menu-container,
+.menu-container .menu-container,
+.ui-menu,
+.ui-menu .ui-menu,
+.context-menu-list,
+.context-menu-list .context-menu-list {
+    background-color: #242428 !important;
+    opacity: 1 !important;
+}
+/* Raise only nested submenus; changing the root menu's z-index would put it
+   behind the document canvas. */
+.context-menu-item > .context-menu-list,
+.context-menu-list .context-menu-list,
+.ui-menu .ui-menu,
+.menu-container .menu-container {
+    z-index: 10000 !important;
+}
+#context-menu-layer {
+    background: transparent !important;
+    opacity: 0 !important;
+}
+</style>
+</head>
+
+  <body>
+    <!--The "controls" div holds map controls such as the Zoom button and
+        it's separated from the map in order to have the controls on the top
+        of the page all the time.
+
+        The "document-container" div is the actual display of the document, is
+        what the user sees and it should be no larger than the screen size.
+
+        The "map" div is the actual document and it has the document's size
+        and width, this being inside the smaller "document-container" will
+        cause the content to overflow, creating scrollbars -->
+
+    <dialog id="content-keeper">
+      <nav class="main-nav" role="navigation">
+        <!-- Mobile menu toggle button (hamburger/x icon) -->
+        <input id="main-menu-state" type="checkbox" tabindex="-1" aria-hidden="true" />
+        <ul id="main-menu" class="sm sm-simple lo-menu readonly"></ul>
+        <div id="document-titlebar">
+          <div class="document-title">
+            <input id="document-name-input" type="text" />
+          </div>
+        </div>
+
+        <div id="userListHeader">
+          <div id="followingChipBackground">
+            <div id="followingChip"></div>
+          </div>
+          <div id="userListSummaryBackground"><button id="userListSummaryButton"></button></div>
+        </div>
+        <div id="viewMode">
+        </div>
+        <div id="closebuttonwrapperseparator"></div>
+        <div id="closebuttonwrapper">
+          <button class="closebuttonimage" id="closebutton" accesskey="ZC"></button>
+        </div>
+      </nav>
+
+      <div id="toolbar-wrapper" role="toolbar" aria-orientation="horizontal">
+          <div id="toolbar-row" class="toolbar-row">
+            <div id="toolbar-logo"></div>
+            <div id="toolbar-mobile-back" class="editmode-off"></div>
+            <div class="jsdialog ui-spacer"></div>
+            <div id="toolbar-up"></div>
+            <div id="toolbar-hamburger">
+              <label class="main-menu-btn" for="main-menu-state" id="main-menu-btn" role="button" tabindex="0">
+                <span class="main-menu-btn-icon" id="main-menu-btn-icon"></span>
+              </label>
+            </div>
+          </div>
+        <div id="formulabar-row" class="hidden">
+          <div id="addressInput"></div>
+          <div id="formulabar"></div>
+        </div>
+        <progress id="mobile-progress-bar" class="progress-bar" value="0" max="99"></progress>
+      </div>
+
+      <input id="insertgraphic" aria-hidden="true" type="file" accept="image/*" tabindex="-1">
+      <input id="insertmultimedia" aria-hidden="true" type="file" accept="audio/*, video/*" tabindex="-1">
+      <input id="selectbackground" aria-hidden="true" type="file" accept="image/*" tabindex="-1">
+      <input id="comparedocuments" aria-hidden="true" type="file" accept="application/*" tabindex="-1">
+    </dialog>
+
+    <div id="main-document-content">
+      <nav id="navigation-sidebar">
+        <div id="presentation-controls-wrapper" class="readonly">
+          <div id="slide-sorter"></div>
+          <div id="presentation-toolbar"></div>
+        </div>
+        <div id="navigator-dock-wrapper">
+          <div id="navigator-panel" class="sidebar-panel"></div>
+        </div>
+        <div id="quickfind-dock-wrapper">
+          <div id="quickfind-panel" class="sidebar-panel"></div>
+        </div>
+      </nav>
+      <div id="navigator-floating-icon"></div>
+      <div id="document-container" class="readonly" dir="ltr">
+        <div id="map"></div>
+      </div>
+      <div id="sidebar-dock-wrapper">
+        <div id="sidebar-panel" class="sidebar-panel"></div>
+      </div>
+      <div id="aichat-dock-wrapper">
+        <div id="aichat-panel"></div>
+      </div>
+    </div>
+
+    <div id="spreadsheet-toolbar" class="hidden"></div>
+
+    <div id="mobile-edit-button">
+      <div id="mobile-edit-button-image"></div>
+    </div>
+
+    <div id="toolbar-down"></div>
+    <div id="toolbar-search"></div>
+    <div id="mobile-wizard">
+      <div id="mobile-wizard-tabs"></div>
+      <table id="mobile-wizard-titlebar" class="mobile-wizard-titlebar" width="100%">
+        <tr>
+          <td id="mobile-wizard-back" class="mobile-wizard-back"></td>
+          <td id="mobile-wizard-title" class="mobile-wizard-title ui-widget"></td>
+        </tr>
+      </table>
+      <div id="mobile-wizard-content"></div>
+    </div>
+
+    <!-- Remove if you don't want the About dialog -->
+    <dialog>
+      <div id="about-dialog" tabIndex="0">
+        <div id="about-dialog-header">
+          <fig id="integrator-logo"></fig>
+          <h1 id="product-name">Collabora Online</h1>
+        </div>
+        <hr/>
+        <div id="about-dialog-container">
+          <div id="about-dialog-logos">
+            <fig id="product-logo"></fig>
+          </div>
+          <div id="about-dialog-info-container">
+            <div id="about-dialog-info">
+            </div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+
+      <input type="hidden" id="initial-variables"
+      data-access-header = ""
+      data-access-token = ""
+      data-access-token-ttl = "0"
+      data-ai-ethical-rating-message = "true"
+      data-allow-update-notification = "true"
+      data-auto-show-feedback = "false"
+      data-auto-show-welcome = "false"
+      data-canvas-slideshow-enabled = "true"
+      data-check-file-info-override = "{}"
+      data-cool-logging = ""
+      data-coolwsd-version = "26.04.3.2"
+      data-copyright-year = 2026
+      data-deepl-enabled = "false"
+      data-document-signing-enabled = "true"
+      data-enable-accessibility = "false"
+      data-enable-debug = "false"
+      data-enable-experimental-features = "false"
+      data-enable-macros-execution = "false"
+      data-enable-welcome-message = "false"
+      data-extra-export-formats = ""
+      data-frame-ancestors = "%2A%20%2A%20uoffice.unity-workspace.com:%2A"
+      data-geolocation-setup = ""
+      data-hexify-url = "false"
+      data-hide-legacy-script-warning = "false"
+      data-host = "wss://uoffice.unity-workspace.com"
+      data-idle-timeout-secs = "900"
+      data-indirection-url = ""
+      data-min-saved-message-timeout-secs = "6";
+      data-no-auth-header = ""
+      data-out-of-focus-timeout-secs = "300"
+      data-post-message-origin-ext = ""
+      data-protocol-debug = "false"
+      data-saved-ui-state = "true"
+      data-service-root = ""
+      data-socket-proxy = "false"
+      data-statusbar-save-indicator = "true"
+      data-ui-defaults = "e30="
+      data-use-integration-theme = "false"
+      data-user-interface-mode = "notebookbar"
+      data-vendor = "Collabora Productivity Limited"
+      data-version-path = "cc5614c67e"
+      data-wasm-enabled = "false"
+      data-wopi-host-id = ""
+      data-wopi-setting-base-url = ""
+      data-zotero-enabled = "true"
+      />
+    
+
+
+
+<!-- Dark-mode line lift: make thin table/cell/shape borders visible on the
+     inverted dark page without touching thick dark areas such as images and
+     QR modules. The detector requires a 9px horizontal/vertical run that is
+     exactly one pixel thick (both sides light), so QR module edges are ignored. -->
+<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+<defs>
+<filter id="unity-dark-border-lift" color-interpolation-filters="sRGB" x="-2%" y="-2%" width="104%" height="104%">
+  <feColorMatrix in="SourceGraphic" type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0" result="unity-gray"/>
+  <feComponentTransfer in="unity-gray" result="unity-dark"><feFuncR type="discrete" tableValues="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "/><feFuncG type="discrete" tableValues="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "/><feFuncB type="discrete" tableValues="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 "/></feComponentTransfer>
+  <feColorMatrix in="unity-dark" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0" result="unity-dark-alpha"/>
+  <feConvolveMatrix in="unity-dark-alpha" order="1 9" kernelMatrix="1 1 1 1 1 1 1 1 1" divisor="9" bias="0" preserveAlpha="true" result="unity-h-run"/>
+  <feColorMatrix in="unity-h-run" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0" result="unity-h-run-alpha"/>
+  <feConvolveMatrix in="unity-dark-alpha" order="3 1" kernelMatrix="-1 2 -1" divisor="3" bias="0" preserveAlpha="true" result="unity-h-thin"/>
+  <feComponentTransfer in="unity-h-thin" result="unity-h-thin-threshold"><feFuncR type="discrete" tableValues="0 0 1"/><feFuncG type="discrete" tableValues="0 0 1"/><feFuncB type="discrete" tableValues="0 0 1"/></feComponentTransfer>
+  <feColorMatrix in="unity-h-thin-threshold" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0" result="unity-h-thin-alpha"/>
+  <feComposite in="unity-h-run-alpha" in2="unity-h-thin-alpha" operator="in" result="unity-h-line"/>
+  <feConvolveMatrix in="unity-dark-alpha" order="9 1" kernelMatrix="1 1 1 1 1 1 1 1 1" divisor="9" bias="0" preserveAlpha="true" result="unity-v-run"/>
+  <feColorMatrix in="unity-v-run" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0" result="unity-v-run-alpha"/>
+  <feConvolveMatrix in="unity-dark-alpha" order="1 3" kernelMatrix="-1 2 -1" divisor="3" bias="0" preserveAlpha="true" result="unity-v-thin"/>
+  <feComponentTransfer in="unity-v-thin" result="unity-v-thin-threshold"><feFuncR type="discrete" tableValues="0 0 1"/><feFuncG type="discrete" tableValues="0 0 1"/><feFuncB type="discrete" tableValues="0 0 1"/></feComponentTransfer>
+  <feColorMatrix in="unity-v-thin-threshold" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1 0 0 0 0" result="unity-v-thin-alpha"/>
+  <feComposite in="unity-v-run-alpha" in2="unity-v-thin-alpha" operator="in" result="unity-v-line"/>
+  <feComposite in="unity-h-line" in2="unity-v-line" operator="over" result="unity-lines"/>
+  <feColorMatrix in="unity-lines" type="matrix" values="0 0 0 0 0.9  0 0 0 0 0.9  0 0 0 0 0.9  1 0 0 0 0" result="unity-light-lines"/>
+  <feComposite in="unity-light-lines" in2="SourceGraphic" operator="in" result="unity-visible-lines"/>
+  <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="unity-visible-lines"/></feMerge>
+</filter>
+</defs>
+</svg>
+
+<script type="text/javascript" src="/browser/cc5614c67e/same-origin.js?v=20261105-1"></script>
+<script type="text/javascript" src="/browser/cc5614c67e/global.js?v=20261110-2"></script>
+
+
+<script type="text/javascript" src="/browser/cc5614c67e/templates/templates.js"></script>
+
+
+
+
+<script src="/browser/cc5614c67e/bundle.js?v=20261126-3" defer></script>
+
+<script>
+/* Unity Office: keep the Keycloak access token fresh for the editor session.
+   The editor shell has no parent frame, so the normal App_TokenExpired ->
+   Reset_Access_Token postMessage handshake is unavailable. Refresh through
+   /api/auth/session (same origin) and push the new token to the core. */
+(function () {
+    var accessTokenParam = new URLSearchParams(window.location.search).get('access_token') || '';
+    if (!accessTokenParam) return;
+    var inner = new URLSearchParams(accessTokenParam);
+    var currentToken = inner.get('token') || '';
+    if (currentToken.indexOf('.') < 0) return; // public share / no Keycloak JWT
+    var refreshing = false;
+    var timer = null;
+
+    function decodeExp(t) {
+        try {
+            var parts = String(t || '').split('.');
+            if (parts.length !== 3) return 0;
+            var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4) b64 += '=';
+            var payload = JSON.parse(atob(b64));
+            return payload && payload.exp ? payload.exp * 1000 : 0;
+        } catch (e) { return 0; }
+    }
+
+    function applyToken(jwt) {
+        if (!jwt || !window.app || !window.app.socket) return;
+        inner.set('token', jwt);
+        var ttl = decodeExp(jwt);
+        window.app.socket.sendMessage('resetaccesstoken ' + inner.toString() + ' ' + (ttl || 0));
+        try {
+            var opts = window.app.map && window.app.map.options;
+            if (opts && opts.doc) {
+                var docUrl = new URL(opts.doc);
+                docUrl.searchParams.set('access_token', inner.toString());
+                opts.doc = docUrl.toString();
+            }
+            if (opts && opts.docParams) opts.docParams.access_token_ttl = String(ttl || 0);
+        } catch (e) {}
+        currentToken = jwt;
+    }
+
+    function refresh(force) {
+        if (refreshing) return;
+        var exp = decodeExp(currentToken);
+        if (!force && exp && exp - Date.now() > 45000) return;
+        refreshing = true;
+        fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data && data.authenticated && data.token) applyToken(data.token);
+            })
+            .catch(function () {})
+            .finally(function () { refreshing = false; });
+    }
+
+    function attach() {
+        if (!window.app || !window.app.map || !window.app.socket) return false;
+        try {
+            window.app.map.on('postMessage', function (e) {
+                if (e && e.msgId === 'App_TokenExpired') refresh(true);
+            });
+        } catch (e) {}
+        refresh(false);
+        if (!timer) {
+            timer = setInterval(function () { refresh(false); }, 20000);
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden) refresh(false);
+            });
+        }
+        return true;
+    }
+
+    var attempts = 0;
+    var boot = setInterval(function () {
+        attempts++;
+        if (attach() || attempts > 240) clearInterval(boot);
+    }, 500);
+})();
+</script>
+</body></html>

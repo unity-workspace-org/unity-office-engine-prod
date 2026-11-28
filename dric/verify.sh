@@ -135,6 +135,12 @@ else
   echo "WARN: unity-icon.svg missing"
   fail=1
 fi
+if [ -f "$INSTDIR/usr/share/coolwsd/browser/dist/branding-assets/cool-branded.html" ]; then
+  echo "OK: branding-assets/cool-branded.html present"
+else
+  echo "WARN: branding-assets/cool-branded.html missing"
+  fail=1
+fi
 
 if [ "$fail" = "1" ]; then
   echo "Verification completed with warnings."
