@@ -20,6 +20,7 @@ users:
 
 packages:
   - docker.io
+  - docker-buildx
   - ccache
   - git
   - make
