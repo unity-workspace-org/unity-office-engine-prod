@@ -1,0 +1,119 @@
+#cloud-config
+# Dedicated Woodpecker builder for Unity Office Engine.
+#
+# Replace these placeholders before creating the VM:
+#   __WOODPECKER_GRPC_IP__  Woodpecker server ClusterIP (port 9000)
+#   __NODE1_IP__            Cluster node used for the SSH tunnel
+#   __TUNNEL_USER__         SSH user for the tunnel
+#
+# The agent secret is intentionally NOT stored here. Write
+# /etc/woodpecker/agent.env from your secret store after provisioning.
+
+package_update: true
+package_upgrade: true
+timezone: UTC
+
+users:
+  - name: woodpecker-tunnel
+    shell: /bin/sh
+    lock_passwd: true
+
+packages:
+  - docker.io
+  - ccache
+  - git
+  - make
+  - autoconf
+  - automake
+  - libtool
+  - pkg-config
+  - python3
+  - python3-pip
+  - nodejs
+  - npm
+  - openssh-client
+  - curl
+  - ca-certificates
+  - jq
+
+write_files:
+  - path: /etc/systemd/system/woodpecker-tunnel.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=SSH tunnel to Woodpecker gRPC
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      User=woodpecker-tunnel
+      ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/woodpecker/tunnel/known_hosts -o IdentitiesOnly=yes -i /etc/woodpecker/tunnel/tunnel_key -L 9000:__WOODPECKER_GRPC_IP__:9000 __TUNNEL_USER__@__NODE1_IP__
+      Restart=always
+      RestartSec=10
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/systemd/system/woodpecker-agent.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Woodpecker agent (Unity Office engine builder)
+      After=docker.service network-online.target
+      Requires=docker.service
+      Wants=network-online.target
+
+      [Service]
+      Restart=always
+      RestartSec=10
+      ExecStartPre=-/usr/bin/docker rm -f woodpecker-agent
+      ExecStart=/usr/bin/docker run --rm --name woodpecker-agent --network host --env-file /etc/woodpecker/agent.env -v /var/run/docker.sock:/var/run/docker.sock docker.io/woodpeckerci/woodpecker-agent:v3.19.0
+      ExecStop=/usr/bin/docker stop woodpecker-agent
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/systemd/system/woodpecker-cleanup.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Prune old Docker build data
+      After=docker.service
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/docker system prune -af --filter until=168h
+      ExecStart=/usr/bin/docker builder prune -af --filter until=168h
+
+  - path: /etc/systemd/system/woodpecker-cleanup.timer
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Weekly Woodpecker builder cleanup
+
+      [Timer]
+      OnCalendar=weekly
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+  - path: /etc/woodpecker/agent.env.example
+    permissions: '0600'
+    content: |
+      WOODPECKER_SERVER=localhost:9000
+      WOODPECKER_AGENT_SECRET=REPLACE_ME
+      WOODPECKER_BACKEND=docker
+      WOODPECKER_AGENT_LABELS=office-engine-builder=true
+      WOODPECKER_AGENT_NAME=unity-office-engine-builder
+      WOODPECKER_MAX_WORKFLOWS=1
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now docker
+  - docker volume create office_engine_ccache || true
+  - systemctl enable woodpecker-cleanup.timer
+  - systemctl start woodpecker-cleanup.timer
+
+final_message: "Unity Office builder base is ready. Configure the tunnel key and /etc/woodpecker/agent.env, then enable woodpecker-tunnel and woodpecker-agent."

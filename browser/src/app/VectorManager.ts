@@ -1,0 +1,473 @@
+/* -*- js-indent-level: 8 -*- */
+/*
+ * Copyright the Collabora Online contributors.
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+
+/*
+ * VectorManager - Renders the document content with vector primitives.
+ *
+ * It owns the per-part vector data, the bitmap cache and the primitive
+ * renderer. It exposes thumbnail rendering (requestThumbnail) and per-part
+ * access with change notification (requestPart, renderInto, onVectorChanged)
+ * over one shared cache, so each part is fetched and decoded only once. The
+ * bitmap-grid behaviour stays as the no-ops inherited from RenderManagerBase:
+ * a vector-rendered document has no bitmap tile grid.
+ */
+
+class VectorManager extends RenderManagerBase {
+	private _renderer: cool.VectorPrimitiveRenderer =
+		new cool.VectorPrimitiveRenderer(
+			(checksum) => this._bitmaps.get(checksum),
+			(fontId) => this._fonts.has(fontId),
+		);
+
+	// Cached parsed JSON primitive tree keyed by part number.
+	private _cache: Map<number, cool.VectorPrimitivesData> = new Map();
+
+	// Previews waiting for a JSON primitive tree response, keyed by part.
+	private _pendingPreviews: Map<number, cool.PendingPreview[]> = new Map();
+
+	// Parts for which a JSON primitive tree request is in flight.
+	private _inFlightParts: Set<number> = new Set();
+
+	// Decoded bitmap images keyed by their checksum.
+	private _bitmaps = new VectorResourceTracker<number, HTMLImageElement>(
+		(checksum) =>
+			'commandvalues command=.uno:VectorRenderingGraphics?checksum=' +
+			String(checksum),
+	);
+
+	// Loaded font faces keyed by font id, registered on document.fonts
+	// under the family name "vecfont-<id>".
+	private _fonts = new VectorResourceTracker<string, FontFace>(
+		(fontId) => 'commandvalues command=.uno:VectorRenderingFont?id=' + fontId,
+	);
+
+	// Size and part of every preview that has been rendered. A redraw
+	// triggered by a decoded bitmap reuses these so the re-fired
+	// preview keeps the size and part it was rendered at.
+	private _renderedPreviews: Map<cool.PreviewId, cool.RenderedPreview> =
+		new Map();
+
+	// Callbacks fired when cached vector data changes: a part's
+	// primitive tree arrived, a deferred bitmap decoded, or the cache
+	// was cleared.
+	private _changeListeners: (() => void)[] = [];
+
+	// The Impress or Draw doc layer, read lazily so the manager can be
+	// created before the layer is registered on the map.
+	private get _docLayer(): cool.CanvasTileLayerInterface {
+		return app.map._docLayer as unknown as cool.CanvasTileLayerInterface;
+	}
+
+	isVectorRendering(): boolean {
+		return true;
+	}
+
+	/// Register a callback fired whenever cached vector data changes.
+	onVectorChanged(callback: () => void): void {
+		this._changeListeners.push(callback);
+	}
+
+	private _fireChanged(): void {
+		for (const callback of this._changeListeners) callback();
+	}
+
+	/// Return the cached primitive tree for a part, or undefined while a
+	/// request is sent. Subscribers registered with onVectorChanged are
+	/// notified once the data arrives.
+	requestPart(part: number): cool.VectorPrimitivesData | undefined {
+		const cached = this._cache.get(part);
+		if (cached) return cached;
+
+		if (!this._inFlightParts.has(part)) {
+			this._inFlightParts.add(part);
+			this._sendVectorPrimitivesRequest(part);
+		}
+		return undefined;
+	}
+
+	/// Render a part's primitive tree, master page first then the
+	/// objects on top. The caller sets up the context transform that
+	/// maps the part's twips to the target pixels.
+	renderInto(
+		context: CanvasRenderingContext2D,
+		data: cool.VectorPrimitivesData,
+	): void {
+		this._renderer.setSlideBounds(data.slideWidth, data.slideHeight);
+		for (const primitive of data.masterPage) {
+			this._renderer.renderPrimitive(context, primitive);
+		}
+		for (const obj of data.objects) {
+			if (!obj.primitives) continue;
+			for (const primitive of obj.primitives) {
+				this._renderer.renderPrimitive(context, primitive);
+			}
+		}
+	}
+
+	/// Request a thumbnail for a preview.
+	requestThumbnail(
+		id: cool.PreviewId,
+		part: number,
+		maxWidth: number,
+		maxHeight: number,
+	): void {
+		const cached = this._cache.get(part);
+		if (cached) {
+			this._renderAndFire(id, part, maxWidth, maxHeight, cached);
+			return;
+		}
+
+		let queue = this._pendingPreviews.get(part);
+		if (!queue) {
+			queue = [];
+			this._pendingPreviews.set(part, queue);
+		}
+		queue.push({ id: id, maxWidth: maxWidth, maxHeight: maxHeight });
+
+		if (!this._inFlightParts.has(part)) {
+			this._inFlightParts.add(part);
+			this._sendVectorPrimitivesRequest(part);
+		}
+	}
+
+	private _sendVectorPrimitivesRequest(part: number): void {
+		app.socket.sendMessage(
+			'commandvalues command=.uno:VectorPrimitives?part=' + String(part),
+		);
+	}
+
+	/// Part a response applies to: the one it names, or the selected
+	/// part when it names none.
+	private _partFor(values: cool.VectorPrimitivesResponse): number {
+		return values.part !== undefined
+			? values.part
+			: this._docLayer._selectedPart;
+	}
+
+	/// Collect the bitmap checksums and font ids the walk visits,
+	/// remember the part uses them and request the missing ones.
+	private _collectResources(
+		part: number,
+		walk: (walker: cool.VectorResourceWalker) => void,
+	): void {
+		const checksums = new Set<number>();
+		const fontIds = new Set<string>();
+		walk(new cool.VectorResourceWalker(checksums, fontIds));
+		this._bitmaps.indexForPart(part, checksums);
+		this._bitmaps.requestMissing(checksums);
+		this._fonts.indexForPart(part, fontIds);
+		this._fonts.requestMissing(fontIds);
+	}
+
+	/// Handle a vector primitives response.
+	handleVectorPrimitivesResponse(values: cool.VectorPrimitivesResponse): void {
+		const part = this._partFor(values);
+
+		this._inFlightParts.delete(part);
+
+		const masterPage =
+			values.masterPage && values.masterPage.primitives
+				? values.masterPage.primitives
+				: [];
+		const objects = values.objects || [];
+
+		const data: cool.VectorPrimitivesData = {
+			version: values.version,
+			slideWidth: values.slideWidth || 0,
+			slideHeight: values.slideHeight || 0,
+			masterPage: masterPage,
+			objects: objects,
+		};
+		this._cache.set(part, data);
+
+		this._collectResources(part, (walker) => {
+			walker.walkPrimitives(masterPage);
+			walker.walkObjects(objects);
+		});
+
+		this._drainPending(part, data);
+		this._fireChanged();
+		this.setVisualsReady();
+	}
+
+	/// Apply a delta to a cached part: rebuild its object list from the
+	/// delta's order, taking new content for changed objects and reusing
+	/// the cache for the rest. A delta not newer than the cache is
+	/// ignored. A part that is not cached, or an order that names
+	/// content the client never had, falls back to a full re-fetch.
+	handleVectorPrimitivesDelta(values: cool.VectorPrimitivesResponse): void {
+		const part = this._partFor(values);
+
+		const cached = this._cache.get(part);
+		if (!cached) return;
+
+		// A delta computed against an older version can arrive after a
+		// newer full response. Its order describes that older state, so
+		// applying it would roll the cache backwards.
+		if (
+			cached.version !== undefined &&
+			values.version !== undefined &&
+			values.version <= cached.version
+		)
+			return;
+
+		const changedObjects = new Map<number, cool.SlideObject>();
+		for (const object of values.objects || []) {
+			if (object.id !== undefined) changedObjects.set(object.id, object);
+		}
+
+		const cachedObjects = new Map<number, cool.SlideObject>();
+		for (const object of cached.objects) {
+			if (object.id !== undefined) cachedObjects.set(object.id, object);
+		}
+
+		const order = values.order || [];
+		const newObjects: cool.SlideObject[] = [];
+		for (const id of order) {
+			const object = changedObjects.get(id) || cachedObjects.get(id);
+			if (!object) {
+				this.clearCachedPart(part);
+				return;
+			}
+			newObjects.push(object);
+		}
+
+		cached.objects = newObjects;
+		cached.version = values.version;
+
+		// A delta carries the master page only when it changed.
+		if (values.masterPage)
+			cached.masterPage = values.masterPage.primitives || [];
+
+		this._collectResources(part, (walker) => {
+			walker.walkObjects(values.objects || []);
+			if (values.masterPage) walker.walkPrimitives(cached.masterPage);
+		});
+
+		this._redrawRenderedPreviews(part);
+		this._fireChanged();
+	}
+
+	/// Handle a fetched bitmap: cache it and re-render the previews
+	/// that use it. Data that is missing or fails to decode marks
+	/// the checksum as unavailable.
+	handleVectorRenderingGraphicsResponse(
+		values: cool.VectorRenderingGraphicsResponse,
+	): void {
+		window.app.console.log(
+			'vectorrenderinggraphics pulled payload: ' +
+				(values.data ? values.data.length : 0) +
+				' base64 bytes, checksum=' +
+				values.checksum,
+		);
+		if (this._bitmaps.has(values.checksum)) {
+			this._bitmaps.clearInFlight(values.checksum);
+			return;
+		}
+		if (!values.data) {
+			this._markBitmapUnavailable(
+				values.checksum,
+				'the engine reported: ' + (values.error || 'no image data'),
+			);
+			return;
+		}
+		const image = new Image();
+		// Add to the cache only on a successful decode. Clear
+		// the in-flight mark on either outcome.
+		image.onload = () => {
+			this._bitmaps.setLoaded(values.checksum, image);
+			this._redrawPartsUsing(this._bitmaps.partsFor(values.checksum));
+			this._fireChanged();
+		};
+		image.onerror = () => {
+			this._markBitmapUnavailable(
+				values.checksum,
+				'its image data failed to decode',
+			);
+		};
+		image.src = values.data;
+	}
+
+	/// Record a checksum no usable image could be obtained for, so
+	/// it is not requested again, and log the reason.
+	private _markBitmapUnavailable(checksum: number, reason: string): void {
+		window.app.console.warn(
+			'VectorRenderingGraphics: bitmap ' +
+				String(checksum) +
+				' is unavailable: ' +
+				reason,
+		);
+		this._bitmaps.setUnavailable(checksum);
+	}
+
+	private _redrawPartsUsing(parts: Set<number> | undefined): void {
+		if (!parts) return;
+		for (const part of parts) {
+			this._redrawRenderedPreviews(part);
+		}
+	}
+
+	/// Re-render every preview already shown for a part against its
+	/// current cached data.
+	private _redrawRenderedPreviews(part: number): void {
+		const data = this._cache.get(part);
+		if (!data) return;
+		for (const [id, info] of this._renderedPreviews) {
+			if (info.part !== part) continue;
+			this._renderAndFire(id, part, info.maxWidth, info.maxHeight, data);
+		}
+	}
+
+	/// Handle a fetched font: register it as a FontFace under a synthetic
+	/// family name and re-render the parts that use it. The face is added
+	/// to the document only after it loads, so a failed decode leaves the
+	/// renderer on the family-name fallback.
+	handleVectorRenderingFontResponse(
+		values: cool.VectorRenderingFontResponse,
+	): void {
+		const fontId = values.fontId;
+		if (this._fonts.has(fontId)) {
+			this._fonts.clearInFlight(fontId);
+			return;
+		}
+		if (!values.data) {
+			// The engine does not hold the id.
+			this._fonts.setUnavailable(fontId);
+			return;
+		}
+		const face = new FontFace(
+			'vecfont-' + fontId,
+			this._decodeFontData(values.data),
+		);
+		face
+			.load()
+			.then(() => {
+				(document as unknown as { fonts: Set<FontFace> }).fonts.add(face);
+				this._fonts.setLoaded(fontId, face);
+				this._redrawPartsUsing(this._fonts.partsFor(fontId));
+				this._fireChanged();
+			})
+			.catch(() => {
+				this._fonts.setUnavailable(fontId);
+			});
+	}
+
+	private _decodeFontData(base64: string): ArrayBuffer {
+		const binary = window.atob(base64);
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+		return bytes.buffer;
+	}
+
+	/// Drop cached data for a part and any in-flight state.
+	clearCachedPart(part: number): void {
+		this._cache.delete(part);
+		this._inFlightParts.delete(part);
+		this._fireChanged();
+	}
+
+	/// Drop the cached primitive trees for every part so the views
+	/// re-fetch them. Decoded bitmaps stay cached, since an image that
+	/// actually changed comes back under a new checksum anyway.
+	clearAllParts(): void {
+		this._cache.clear();
+		this._inFlightParts.clear();
+		this._fireChanged();
+	}
+
+	/// Drop the decoded bitmaps and the primitive trees that reference
+	/// them, so the next paint re-fetches what it draws. The loaded
+	/// fonts stay registered, since they are few and small.
+	reclaimGraphicsMemory(): void {
+		this._bitmaps.clear();
+		this._cache.clear();
+		this._inFlightParts.clear();
+		this._fireChanged();
+	}
+
+	/// Drop all cached data for all parts.
+	discardAllCache(): void {
+		this._cache.clear();
+		this._inFlightParts.clear();
+		this._pendingPreviews.clear();
+		this._bitmaps.clear();
+		this._renderedPreviews.clear();
+		for (const face of this._fonts.values())
+			(document as unknown as { fonts: Set<FontFace> }).fonts.delete(face);
+		this._fonts.clear();
+		this._fireChanged();
+	}
+
+	private _drainPending(part: number, data: cool.VectorPrimitivesData): void {
+		const queue = this._pendingPreviews.get(part);
+		if (!queue) return;
+		this._pendingPreviews.delete(part);
+
+		for (const pending of queue) {
+			this._renderAndFire(
+				pending.id,
+				part,
+				pending.maxWidth,
+				pending.maxHeight,
+				data,
+			);
+		}
+	}
+
+	/// Render to an offscreen canvas and trigger rendering of the thumbnail.
+	private _renderAndFire(
+		id: cool.PreviewId,
+		partIndex: number,
+		maxWidth: number,
+		maxHeight: number,
+		data: cool.VectorPrimitivesData,
+	): void {
+		if (data.slideWidth <= 0 || data.slideHeight <= 0) return;
+
+		this._renderedPreviews.set(id, {
+			part: partIndex,
+			maxWidth: maxWidth,
+			maxHeight: maxHeight,
+		});
+
+		const pxW = Math.max(1, Math.round(maxWidth * app.roundedDpiScale));
+		const pxH = Math.max(1, Math.round(maxHeight * app.roundedDpiScale));
+
+		const canvas = document.createElement('canvas');
+		canvas.width = pxW;
+		canvas.height = pxH;
+		const context = canvas.getContext('2d');
+		if (!context) return;
+
+		// Twips to canvas pixels.
+		context.scale(pxW / data.slideWidth, pxH / data.slideHeight);
+
+		this.renderInto(context, data);
+
+		const previewImage = new Image();
+		previewImage.width = maxWidth;
+		previewImage.height = maxHeight;
+		previewImage.src = canvas.toDataURL('image/png');
+
+		// A vector preview renders locally at fire time, so the slide now at
+		// this index is the one the image shows.
+		app.map.fire('tilepreview', {
+			tile: previewImage,
+			id: id,
+			width: maxWidth,
+			height: maxHeight,
+			part: app.impress.partList?.[partIndex]?.part,
+			partIndex: partIndex,
+			mode: 0,
+			docType: this._docLayer._docType,
+		});
+	}
+}

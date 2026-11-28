@@ -1,0 +1,3888 @@
+/* eslint-disable */
+/* -*- js-indent-level: 8 -*- */
+/*
+ * Copyright the Collabora Online contributors.
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+
+/* global _ */
+
+interface StringConstructor {
+	defaultLocale: string;
+	locale: string;
+}
+var _: any = (s) => s.toLocaleString();
+
+/**
+ * target: id of the element to scroll into the view when the dialog shows up
+ */
+interface Window {
+	accessToken?: string;
+	accessTokenTTL?: string;
+	enableAccessibility?: boolean;
+	enableDebug?: boolean;
+	disableAISettings?: boolean;
+	wopiSettingBaseUrl?: string;
+	iframeType?: string;
+	cssVars?: string;
+	serviceRoot?: string;
+	versionHash?: string;
+	showLeftNav?: boolean;
+	scrollTarget?: string;
+}
+
+interface ConfigItem {
+	stamp: string;
+	uri: string;
+}
+
+interface ConfigData {
+	kind: 'shared' | 'user';
+	autotext: ConfigItem[] | null;
+	wordbook: ConfigItem[] | null;
+	browsersetting: ConfigItem[] | null;
+	viewsetting: ConfigItem[] | null;
+	xcu: ConfigItem[] | null;
+	themes: ConfigItem[] | null;
+	extensions: ConfigItem[] | null;
+}
+
+interface ViewSettings {
+	zoteroAPIKey: string;
+	signatureCert: string;
+	signatureKey: string;
+	signatureCa: string;
+	aiProviderURL: string;
+	aiProviderAPIKey: string;
+	aiProviderModel: string;
+	aiImageProviderAPIKey: string;
+	aiImageProviderURL: string;
+	aiImageModel: string;
+	aiImageSize: string;
+	aiRequestTimeout: string;
+	// Companion flags for the secret fields above. True when the server holds a
+	// value it did not send to the browser. Sent back as true to ask that the
+	// stored value be kept unchanged.
+	zoteroAPIKeyStored?: boolean;
+	signatureKeyStored?: boolean;
+	aiProviderAPIKeyStored?: boolean;
+	aiImageProviderAPIKeyStored?: boolean;
+}
+
+// Secret view-setting fields the server never sends to the browser in
+// cleartext. Kept in sync with common/ViewSettings.hpp on the server.
+const SECRET_VIEW_SETTING_FIELDS = [
+	'aiProviderAPIKey',
+	'aiImageProviderAPIKey',
+	'zoteroAPIKey',
+	'signatureKey',
+];
+
+interface AIProvider {
+	id: string;
+	name: string;
+	baseUrl: string;
+	isCustom?: boolean;
+}
+
+// Outcome of saveAll, reported back to the parent. aiJustConfigured means the
+// user configured a chat AI provider in this save, so the View tab / AI sidebar
+// payoff should fire once the settings are applied. aiKeyMissing means the
+// saved chat provider has no API key.
+interface SaveAllResult {
+	aiJustConfigured: boolean;
+	aiKeyMissing: boolean;
+	// The view settings as the user entered them, captured before the upload
+	// re-fetch redacts the in-memory copy. Applied to the live session so a
+	// freshly entered secret is not lost.
+	viewSettings: ViewSettings;
+}
+
+// Visual state of an AI model-fetch status line. 'hidden' (or an empty message)
+// clears it; the rest map to the alert styling in adminIntegratorSettings.css.
+type AIStatusState = 'info' | 'loading' | 'success' | 'error' | 'hidden';
+
+interface SectionConfig {
+	id: string;
+	sectionTitle: string;
+	sectionDesc: string;
+	listId: string;
+	inputId: string;
+	buttonId: string;
+	fileAccept: string;
+	buttonText: string;
+	uploadPath: string;
+	enabledFor?: string;
+	debugOnly?: boolean;
+	element: HTMLElement | null;
+}
+
+const initTranslationStr = () => {
+	const element = document.getElementById('initial-variables');
+	const rawLang = (element as HTMLInputElement).dataset.lang;
+	// Unsubstituted "%UI_LANG%" reaches us when the desktop loads the
+	// static template; fall back to the URL ?lang= that Map.Settings
+	// appends.
+	const urlLang = new URLSearchParams(window.location.search).get('lang');
+	const lang =
+		rawLang && !/^(?:%.+%|<!--%.+%-->)$/.test(rawLang)
+			? rawLang
+			: urlLang && urlLang !== 'undefined'
+				? urlLang
+				: 'en-US';
+	document.documentElement.lang = lang;
+
+	String.defaultLocale = 'en-US';
+	String.locale = lang;
+};
+
+const getIntegratorOrigin = (): string => {
+	try {
+		if (window.wopiSettingBaseUrl) {
+			return new URL(window.wopiSettingBaseUrl).origin;
+		}
+	} catch (e) {
+		console.warn('Invalid wopiSettingBaseUrl, falling back to window.origin');
+	}
+	return window.origin;
+};
+
+// Target origin for messages we post up to the parent (cool.html). On the
+// desktop apps both documents load over file://, but the embedded WebViews
+// hand this iframe an opaque "null" origin while the parent stays "file://"
+// (most visibly on macOS/WKWebView). A targetOrigin of window.origin ("null")
+// then never matches the parent, so the message is silently dropped and the
+// settings handshake stalls. The parent is our own trusted local content
+// there, so target "*". The online/WOPI path keeps the strict origin.
+function parentTargetOrigin(): string {
+	return isCODesktop ? '*' : window.origin;
+}
+
+const onLoaded = () => {
+	window.addEventListener('message', onMessage, false);
+	window.parent.postMessage(
+		'{"MessageId":"settings-ready"}',
+		parentTargetOrigin(),
+	);
+};
+
+const onMessage = (e) => {
+	try {
+		const data = JSON.parse(e.data);
+		// On the desktop apps the parent (cool.html) and this iframe both
+		// load over file://, but WebView2 hands the iframe an opaque "null"
+		// origin while the parent stays "file://", so the strict equality
+		// never holds and the settings-ready handshake stalls. The iframe is
+		// our own trusted local content there, so accept the message.
+		const sameOrigin = e.origin === window.origin || isCODesktop;
+		if (sameOrigin && window.parent !== window.self) {
+			if (data.MessageId === 'settings-ready') {
+				window.parent.postMessage(
+					'{"MessageId":"settings-show"}',
+					parentTargetOrigin(),
+				);
+			} else if (data.MessageId === 'settings-save-all') {
+				const settingIframe = (window as any).settingIframe as SettingIframe;
+				if (settingIframe) {
+					settingIframe.saveAll().then((result) => {
+						window.parent.postMessage(
+							JSON.stringify({
+								MessageId: 'settings-save-complete',
+								// Use the settings as entered (from saveAll), not the
+								// re-fetched copy, so a freshly typed key still reaches
+								// the live session.
+								viewSettings: result.viewSettings,
+								aiJustConfigured: result.aiJustConfigured,
+								aiKeyMissing: result.aiKeyMissing,
+							}),
+							parentTargetOrigin(),
+						);
+					});
+				}
+			}
+		}
+	} catch (err) {
+		console.error('Could not process postmessage:', err);
+		return;
+	}
+};
+
+/* 
+	`defaultZoom` - index of the default zoom level in ZOOM_LEVELS (when smartZoom is set to false).
+				  - used as `index+1` internally as the fist zoom level in the list has the zoom value of 1)
+*/
+const defaultBrowserSetting: Record<string, any> = {
+	compactMode: {
+		value: false,
+		label: 'Compact layout',
+		customType: 'compactToggle',
+	},
+	darkTheme: false,
+	accessibilityState: false,
+	lockAccessibilityOn: false,
+	spellOnline: true,
+	smartZoom: true,
+	defaultZoom: {
+		value: 9,
+		label: 'Default Zoom',
+		customType: 'zoomDropdown',
+	},
+	spreadsheet: {
+		ShowStatusbar: false,
+		A11yCheckDeck: false,
+		ShowNavigator: false,
+		ShowSidebar: true,
+	},
+	text: {
+		ShowRuler: false,
+		ShowStatusbar: false,
+		A11yCheckDeck: false,
+		ShowNavigator: false,
+		ShowSidebar: true,
+		StyleListDeck: false,
+		ShowFormattingMarks: false,
+		ShowAnnotations: true,
+	},
+	presentation: {
+		ShowRuler: false,
+		ShowStatusbar: false,
+		A11yCheckDeck: false,
+		ShowNavigator: false,
+		ShowSidebar: true,
+		SdCustomAnimationDeck: false,
+		// SdMasterPagesDeck: false,
+		// SdSlideTransitionDeck: false,
+		ShowAnnotations: true,
+	},
+	drawing: {
+		ShowRuler: false,
+		ShowStatusbar: false,
+		A11yCheckDeck: false,
+		ShowNavigator: false,
+		ShowSidebar: true,
+		ShowAnnotations: true,
+	},
+};
+
+abstract class SettingsStorage {
+	abstract fetchSettingsConfig(): Promise<ConfigData>;
+	abstract uploadSettings(
+		filePath: string,
+		file: File,
+		currentFileUrl?: string,
+	): Promise<void>;
+	abstract fetchSettingFile(fileUrl: string): Promise<string | null>;
+	abstract deleteSettingsConfig(fileId: string): Promise<void>;
+}
+
+class DesktopSettingsStorage extends SettingsStorage {
+	async fetchSettingsConfig(): Promise<ConfigData> {
+		const configJson = await (window.parent as any).postMobileCall(
+			'FETCHSETTINGSCONFIG',
+		);
+		return JSON.parse(configJson);
+	}
+
+	async uploadSettings(filePath: string, file: File): Promise<void> {
+		// The desktop stores settings locally on the user's own machine, so the
+		// secret round-trip that the server path uses does not apply here.
+		const text = await file.text();
+		(window.parent as any).postMobileMessage(
+			'UPLOADSETTINGS ' +
+				JSON.stringify({
+					filePath,
+					fileName: file.name,
+					mimeType: file.type,
+					content: text,
+				}),
+		);
+	}
+
+	async fetchSettingFile(fileUrl: string): Promise<string | null> {
+		const result = await (window.parent as any).postMobileCall(
+			'FETCHSETTINGSFILE ' + fileUrl,
+		);
+		return result.content;
+	}
+
+	async deleteSettingsConfig(fileId: string): Promise<void> {
+		console.warn('Delete settings config not needed on desktop: ' + fileId);
+	}
+}
+
+class OnlineSettingsStorage extends SettingsStorage {
+	private getAPIEndpoints() {
+		return {
+			uploadSettings: window.serviceRoot + '/browser/dist/upload-settings',
+
+			fetchSharedConfig:
+				window.serviceRoot + '/browser/dist/fetch-settings-config',
+
+			deleteSharedConfig:
+				window.serviceRoot + '/browser/dist/delete-settings-config',
+
+			fetchSettingFile:
+				window.serviceRoot + '/browser/dist/fetch-settings-file',
+		};
+	}
+
+	private getConfigType(): string {
+		return window.iframeType === 'admin' ? 'systemconfig' : 'userconfig';
+	}
+
+	async fetchSettingsConfig(): Promise<ConfigData> {
+		if (!window.wopiSettingBaseUrl) {
+			console.error(_('Shared Config URL is missing in initial variables.'));
+			throw new Error('Shared Config URL is missing');
+		}
+		if (!window.accessToken) {
+			console.error(_('Access token is missing in initial variables.'));
+			throw new Error('Access token is missing');
+		}
+
+		const formData = new FormData();
+		formData.append('sharedConfigUrl', window.wopiSettingBaseUrl);
+		formData.append('accessToken', window.accessToken);
+		formData.append('type', this.getConfigType());
+
+		const response: Response = await fetch(
+			this.getAPIEndpoints().fetchSharedConfig,
+			{
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${window.accessToken}`,
+				},
+				body: formData,
+			},
+		);
+
+		if (!response.ok) {
+			console.error(
+				'something went wrong shared config response',
+				await response.text(),
+			);
+			const error = new Error(
+				`Could not fetch shared config: ${response.statusText}`,
+			);
+			// Carry the status so the caller can tell "not a signed-in user"
+			// (a client error from the host) from a genuine server failure.
+			(error as any).status = response.status;
+			throw error;
+		}
+
+		return await response.json();
+	}
+
+	async uploadSettings(
+		filePath: string,
+		file: File,
+		currentFileUrl?: string,
+	): Promise<void> {
+		const formData = new FormData();
+		formData.append('file', file);
+		formData.append('filePath', filePath);
+		if (window.wopiSettingBaseUrl) {
+			formData.append('wopiSettingBaseUrl', window.wopiSettingBaseUrl);
+		}
+		// The URL of the currently stored file, so the server can read back any
+		// secret the user chose to keep instead of receiving it from the browser.
+		if (currentFileUrl) {
+			formData.append('currentFileUrl', currentFileUrl);
+		}
+
+		const apiUrl = this.getAPIEndpoints().uploadSettings;
+
+		const response = await fetch(apiUrl, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${window.accessToken}`,
+			},
+			body: formData,
+		});
+
+		if (!response.ok) {
+			throw new Error(`Upload failed: ${response.statusText}`);
+		}
+	}
+
+	async fetchSettingFile(fileUrl: string): Promise<string | null> {
+		try {
+			const formData = new FormData();
+			formData.append('fileUrl', fileUrl);
+			formData.append('accessToken', window.accessToken ?? '');
+
+			const apiUrl = this.getAPIEndpoints().fetchSettingFile;
+
+			const response = await fetch(apiUrl, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${window.accessToken}`,
+				},
+				body: formData,
+			});
+
+			if (!response.ok) {
+				throw new Error(`Upload failed: ${response.statusText}`);
+			}
+
+			return await response.text();
+		} catch (error) {
+			SettingIframe.showErrorModal(
+				_(
+					'Something went wrong while fetching setting file. Please try to refresh the page.',
+				),
+			);
+			return null;
+		}
+	}
+
+	async deleteSettingsConfig(fileId: string): Promise<void> {
+		if (!window.accessToken) {
+			throw new Error('Access token is missing.');
+		}
+		if (!window.wopiSettingBaseUrl) {
+			throw new Error('wopiSettingBaseUrl is missing.');
+		}
+
+		const formData = new FormData();
+		formData.append('fileId', fileId);
+		formData.append('sharedConfigUrl', window.wopiSettingBaseUrl);
+		formData.append('accessToken', window.accessToken);
+
+		const response = await fetch(this.getAPIEndpoints().deleteSharedConfig, {
+			method: 'POST',
+			headers: {
+				Authorization: `Bearer ${window.accessToken}`,
+			},
+			body: formData,
+		});
+
+		if (!response.ok) {
+			throw new Error(`Delete failed: ${response.statusText}`);
+		}
+	}
+}
+
+let isCODesktop = false;
+try {
+	isCODesktop = (window as any).parent.mode.isCODesktop();
+} catch (e) {
+	isCODesktop = false;
+}
+// Cross-origin file:// access can block window.parent.mode; the iframe
+// being loaded over file:// is itself a reliable desktop signal (the
+// server path is always HTTP(S)).
+if (!isCODesktop && window.location.protocol === 'file:') {
+	isCODesktop = true;
+}
+
+// The Windows desktop app signs with the native Windows certificate store, so
+// the Document Signing certificate/key configuration is not shown there (unlike
+// macOS, which has no native key store and configures the key here).
+let isWindowsApp = false;
+try {
+	isWindowsApp = !!(window as any).parent.ThisIsTheWindowsApp;
+} catch (e) {
+	isWindowsApp = false;
+}
+
+// Keep in sync with the pre-canned provider map in wsd/FileServer.cpp
+// fetchModels. The server ignores the baseUrl from the client for non-custom
+// providers and uses its own copy, so a caller cannot pair a pre-canned id
+// with an arbitrary url.
+const AI_PROVIDERS: Array<AIProvider> = [
+	{
+		id: 'openai',
+		name: 'OpenAI',
+		baseUrl: 'https://api.openai.com',
+	},
+	{
+		id: 'groq',
+		name: 'Groq',
+		baseUrl: 'https://api.groq.com/openai',
+	},
+	{
+		id: 'together',
+		name: 'Together AI',
+		baseUrl: 'https://api.together.xyz',
+	},
+	{
+		id: 'mistral',
+		name: 'Mistral AI',
+		baseUrl: 'https://api.mistral.ai',
+	},
+	{
+		id: 'custom',
+		name: 'Custom (OpenAI Compatible)',
+		baseUrl: '',
+		isCustom: true,
+	},
+];
+
+const ZOOM_LEVELS: Array<number> = [
+	20, 25, 30, 35, 40, 50, 60, 70, 85, 100, 120, 150, 170, 200, 235, 280, 335,
+	400,
+];
+
+const AI_ERROR_MESSAGES: Record<number, string> = {
+	400: 'Invalid request',
+	401: 'Invalid API key',
+	403: 'API key lacks permissions',
+	421: "This AI host is not in the server's allowed host list (lok_allow.host). Ask your administrator to permit it.",
+	429: 'Rate limited - please wait a moment and retry',
+	500: 'API server error - try again later',
+	503: 'Service temporarily unavailable',
+};
+
+// Some providers add capability metadata to /v1/models entries: Together uses
+// `type` ("chat" | "image" | "embedding" | ...), Fireworks uses `kind`
+// ("image-generation-model" | "chat-completion-model" | ...), Mistral uses a
+// `capabilities` object. Trust those when present; otherwise fall back to
+// matching common model-name patterns.
+type AIModelEntry = {
+	id: string;
+	type?: string;
+	kind?: string;
+	capabilities?: { completion_chat?: boolean };
+};
+
+const IMAGE_MODEL_NAME =
+	/dall-e|gpt-image|stable-diffusion|sdxl|sd3|flux|imagen|ideogram/i;
+const NON_CHAT_MODEL_NAME =
+	/embedding|whisper|tts|moderation|rerank|audio|dall-e|gpt-image|stable-diffusion|sdxl|sd3|flux|imagen|ideogram/i;
+
+const isImageModel = (m: AIModelEntry): boolean => {
+	if (typeof m.type === 'string') return /^image$/i.test(m.type);
+	if (typeof m.kind === 'string') return /image/i.test(m.kind);
+	return IMAGE_MODEL_NAME.test(m.id);
+};
+
+const isChatModel = (m: AIModelEntry): boolean => {
+	if (typeof m.type === 'string') return /^chat$/i.test(m.type);
+	if (typeof m.kind === 'string') return /chat/i.test(m.kind);
+	if (m.capabilities && typeof m.capabilities === 'object')
+		return m.capabilities.completion_chat === true;
+	return !NON_CHAT_MODEL_NAME.test(m.id);
+};
+
+class SettingIframe {
+	private settingsStorage: SettingsStorage;
+	private wordbook;
+	private xcuEditor;
+	private _viewSetting!: ViewSettings;
+	// URL of the stored viewsetting.json, remembered when it is fetched so a save
+	// can tell the server where to read back any secret the user chose to keep.
+	private _viewSettingFileUrl = '';
+	// Set when the user edits a chat AI field in this dialog session. Drives the
+	// View-tab / sidebar payoff so it fires on a real change, not on every save
+	// that happens to have a key already set. Set only by user input handlers,
+	// never by the load-time model auto-fetch.
+	private _aiConfigDirty = false;
+	private xcuInitializationAttempted = false;
+	private _aiModelFetchTimeout: number | null = null;
+	private _aiModelFetchAbort: AbortController | null = null;
+	private _aiModelFetchSeq = 0;
+	private _lastCustomAIProviderURL = '';
+	private _lastCustomAIImageProviderURL = '';
+	private _aiImageModelFetchTimeout: number | null = null;
+	private _aiImageModelFetchAbort: AbortController | null = null;
+	private _aiImageModelFetchSeq = 0;
+	private _viewSettingLabels = {
+		zoteroAPIKey: 'Zotero',
+		signatureCert: _('Signature Certificate'),
+		signatureKey: _('Signature Key'),
+		signatureCa: _('Signature CA'),
+		aiProvider: _('Provider'),
+		aiProviderAPIKey: _('API Key'),
+		aiProviderModel: _('Model'),
+		aiProviderURL: _('Base URL'),
+		aiImageProvider: _('Provider'),
+		aiImageProviderAPIKey: _('API Key'),
+		aiImageProviderURL: _('Base URL'),
+		aiImageModel: _('Model'),
+		aiImageSize: _('Image Size'),
+		aiRequestTimeout: _('Request Timeout (seconds)'),
+	};
+	private readonly settingLabels: Record<string, string> = {
+		lockAccessibilityOn: _('In-document Screen Reader'),
+		darkTheme: _('Dark Mode'),
+		spellOnline: _('Automatic Spell Checking'),
+		smartZoom: _('Smart Zoom'),
+		defaultZoom: _('Default Zoom'),
+		compactMode: _('Compact layout'),
+		ShowStatusbar: _('Show status bar'),
+		ShowRuler: _('Show Ruler'),
+		ShowFormattingMarks: _('Show Formatting Marks'),
+		ShowAnnotations: _('Show Comments'),
+		A11yCheckDeck: _('Accessibility Checker'),
+		ShowNavigator: _('Navigator'),
+		ShowSidebar: _('Show Sidebar'),
+		SdCustomAnimationDeck: _('Custom Animation'),
+		// SdMasterPagesDeck: _('Master Pages'),
+		// SdSlideTransitionDeck: _('Slide Transition'),
+		StyleListDeck: _('Style List'),
+
+		//Document Settings labels
+		Grid: _('Grid'),
+		Print: _('Print'),
+		Other: _('Other'),
+		ShowGrid: _('Show Grid'),
+		SnapToGrid: _('Snap to grid'),
+		SizeToGrid: _('Size to grid'),
+		Synchronize: _('Synchronize axes'),
+		SnapGrid: _('Snap grid'),
+		EmptyPages: _('Empty Pages'),
+		ForceBreaks: _('Force Breaks'),
+		AllSheets: _('All Sheets'),
+		Size: _('Size to grid'),
+		Content: _('Content'),
+		Display: _('Display'),
+		ShowBoundaries: _('Show Boundaries'),
+		Drawing: _('Drawing'),
+		Page: _('Page'),
+		PageSize: _('Fit to page'),
+		PageTile: _('Tile pages'),
+		Booklet: _('Booklet'),
+		BookletFront: _('Booklet front'),
+		BookletBack: _('Booklet back'),
+		PageName: _('Page name'),
+		Date: _('Date'),
+		Time: _('Time'),
+		HiddenPage: _('Hidden pages'),
+		FromPrinterSetup: _('From printer setup'),
+		Presentation: _('Presentation'),
+		Note: _('Notes'),
+		Handout: _('Handouts'),
+		Outline: _('Outline'),
+		HandoutHorizontal: _('Handout horizontal'),
+		Graphic: _('Images'),
+		Table: _('Tables'),
+		Control: _('Controls'),
+		Background: _('Background'),
+		PrintBlack: _('Print Black'),
+		PrintHiddenText: _('Hidden text'),
+		PrintPlaceholders: _('Placeholders'),
+		LeftPage: _('Left pages'),
+		RightPage: _('Right pages'),
+		Brochure: _('Brochure'),
+		BrochureRightToLeft: _('Brochure Right to Left'),
+		// Add more as needed
+	};
+
+	// SVG templates for icons that are small and always present (no async load needed)
+	private readonly SVG_ICONS = {
+		download: `<svg fill="currentColor" width="20" height="20" viewBox="0 0 24 24"><path d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"></path></svg>`,
+		delete: `<svg fill="currentColor" width="20" height="20" viewBox="0 0 24 24"><path d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"></path></svg>`,
+		edit: `<svg fill="currentColor" width="20" height="20" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75l11-11.03-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"></path></svg>`,
+		reset: `<svg fill="currentColor" width="24" height="24" viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 .34-.03.67-.08 1h2.02c.05-.33.06-.66.06-1 0-4.42-3.58-8-8-8zm-6 7c0-.34.03-.67.08-1H4.06c-.05.33-.06.66-.06 1 0 4.42 3.58 8 8 8v3l4-4-4-4v3c-3.31 0-6-2.69-6-6z"></path></svg>`,
+		checkboxMarked: `<svg fill="currentColor" width="24" height="24" viewBox="0 0 24 24"><path d="M10,17L5,12L6.41,10.58L10,14.17L17.59,6.58L19,8M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3Z"></path></svg>`,
+		checkboxBlankOutline: `<svg fill="currentColor" width="24" height="24" viewBox="0 0 24 24"><path d="M19,3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3M19,5V19H5V5H19Z"></path></svg>`,
+		info: `<svg fill="currentColor" width="24" height="24" viewBox="0 0 24 24"><path d="M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z"></path></svg>`,
+	};
+	private _allConfigSection: HTMLElement | null;
+	private _sectionObserver: IntersectionObserver | null = null;
+	private _visibleSections: Set<Element> = new Set();
+
+	private _browserSettingSection: HTMLElement | null = null;
+	private _xcuSection: HTMLElement | null = null;
+	private _aiSection: HTMLElement | null = null;
+	private _docSigningSection: HTMLElement | null = null;
+	private _zoteroSection: HTMLElement | null = null;
+	private _configSections: SectionConfig[] | null = null;
+
+	private getAPIEndpoints() {
+		return {
+			uploadSettings: window.serviceRoot + '/browser/dist/upload-settings',
+
+			fetchSharedConfig:
+				window.serviceRoot + '/browser/dist/fetch-settings-config',
+
+			deleteSharedConfig:
+				window.serviceRoot + '/browser/dist/delete-settings-config',
+
+			fetchSettingFile:
+				window.serviceRoot + '/browser/dist/fetch-settings-file',
+			fetchModels: window.serviceRoot + '/browser/dist/fetch-models',
+		};
+	}
+
+	private PATH = {
+		autoTextUpload: () => this.settingConfigBasePath() + '/autotext/',
+		wordBookUpload: () => this.settingConfigBasePath() + '/wordbook/',
+		browserSettingsUpload: () =>
+			this.settingConfigBasePath() + '/browsersetting/',
+		viewSettingsUpload: () => this.settingConfigBasePath() + '/viewsetting/',
+		XcuUpload: () => this.settingConfigBasePath() + '/xcu/',
+		themesUpload: () => this.settingConfigBasePath() + '/themes/',
+		extensionsUpload: () => this.settingConfigBasePath() + '/extensions/',
+	};
+	private browserSettingOptions: Record<string, any> = {};
+
+	getViewSettings(): ViewSettings {
+		return this._viewSetting;
+	}
+
+	public async saveAll(): Promise<SaveAllResult> {
+		// Store the AI base URLs in their canonical form (no trailing "/v1"), in
+		// case a field was edited but never blurred before the save.
+		this._viewSetting.aiProviderURL = this.normalizeBaseUrl(
+			this._viewSetting.aiProviderURL || '',
+		);
+		this._viewSetting.aiImageProviderURL = this.normalizeBaseUrl(
+			this._viewSetting.aiImageProviderURL || '',
+		);
+
+		// The View-tab / AI-sidebar payoff should fire only when the user
+		// actually changed the chat AI configuration in this dialog session (not
+		// on every save that happens to already be configured). The key is
+		// optional, so a base URL and a model are what mark a provider
+		// configured. We do not validate the key - if it is wrong, that surfaces
+		// at AI use time.
+		const aiJustConfigured =
+			this._aiConfigDirty &&
+			!!this._viewSetting.aiProviderModel &&
+			!!this._viewSetting.aiProviderURL;
+		const aiKeyMissing = !this._viewSetting.aiProviderAPIKey;
+
+		// Snapshot the view settings as entered now. Uploading a file re-fetches
+		// the config, which redacts the in-memory copy, so reading it back after
+		// the uploads would drop a freshly typed key. The live session is
+		// updated from this snapshot.
+		const viewSettings: ViewSettings = { ...this._viewSetting };
+
+		const saves: Promise<void>[] = [];
+
+		// Browser settings
+		if (this._browserSettingSection) {
+			saves.push(
+				(async () => {
+					this.collectBrowserSettingsFromUI(this._browserSettingSection!);
+					const file = new File(
+						[JSON.stringify(this.browserSettingOptions)],
+						'browsersetting.json',
+						{ type: 'application/json', lastModified: Date.now() },
+					);
+					await this.uploadFile(this.PATH.browserSettingsUpload(), file);
+					if ((window as any).parent?.mode?.isCODesktop()) {
+						(window.parent as any).postMobileMessage('SYNCSETTINGS');
+					}
+				})(),
+			);
+		}
+
+		// Document settings (XCU)
+		if (this.xcuEditor) {
+			saves.push(this.xcuEditor.generateXcuAndUpload());
+		}
+
+		// View settings
+		saves.push(
+			this.uploadViewSettingFile(
+				'viewsetting.json',
+				JSON.stringify(this._viewSetting),
+			),
+		);
+
+		await Promise.all(saves);
+
+		return { aiJustConfigured, aiKeyMissing, viewSettings };
+	}
+
+	init(): void {
+		this._allConfigSection = document.getElementById('allConfigSection');
+		this.initWindowVariables();
+		if (!window.showLeftNav) {
+			document.getElementById('settings-css')?.remove();
+		}
+		if (isCODesktop) {
+			this.settingsStorage = new DesktopSettingsStorage();
+		} else {
+			this.settingsStorage = new OnlineSettingsStorage();
+		}
+		this.fetchAndPopulateSharedConfigs();
+		this.wordbook = (window as any).WordBook;
+	}
+
+	public async uploadXcuFile(filename: string, content: string): Promise<void> {
+		const file = new File([content], filename, { type: 'application/xml' });
+		await this.uploadFile(this.PATH.XcuUpload(), file);
+	}
+
+	async uploadWordbookFile(filename: string, content: string): Promise<void> {
+		const file = new File([content], filename, { type: 'text/plain' });
+		await this.uploadFile(this.PATH.wordBookUpload(), file);
+	}
+
+	async uploadViewSettingFile(
+		filename: string,
+		content: string,
+	): Promise<void> {
+		const file = new File([content], filename, { type: 'text/plain' });
+		await this.uploadFile(
+			this.PATH.viewSettingsUpload(),
+			file,
+			this._viewSettingFileUrl,
+		);
+	}
+
+	private initWindowVariables(): void {
+		const element = document.getElementById('initial-variables');
+		if (!element) return;
+
+		// On desktop the template is loaded as-is from the install tree
+		// (no server-side render), so unsubstituted "%TOKEN%" literals
+		// reach us here. Fall back to URL query params for the values
+		// that matter — Map.Settings.ts passes them via form GET on every
+		// open, and reading them inline means populate() runs once with
+		// correct values (no postMessage round-trip gymnastics).
+		const ds = (element as HTMLInputElement).dataset;
+		const urlParams = new URLSearchParams(window.location.search);
+		const isPlaceholder = (v: string) => /^(?:%.+%|<!--%.+%-->)$/.test(v);
+		const read = (dataKey: string, urlKey: string): string => {
+			const v = ds[dataKey] ?? '';
+			if (!v || isPlaceholder(v)) {
+				// Map.Settings stringifies undefined window.* values as
+				// the literal "undefined"; filter that.
+				const u = urlParams.get(urlKey);
+				return u && u !== 'undefined' ? u : '';
+			}
+			return v;
+		};
+
+		window.accessToken = read('accessToken', 'access_token');
+		if (!window.accessToken && !isCODesktop) {
+			throw new Error('Access token is missing in initial variables.');
+		}
+
+		window.accessTokenTTL = read('accessTokenTtl', 'access_token_ttl');
+		window.enableDebug = read('enableDebug', 'enable_debug') === 'true';
+		window.enableAccessibility =
+			read('enableAccessibility', 'enable_accessibility') === 'true';
+		window.disableAISettings =
+			read('disableAiSettings', 'disable_ai_settings') === 'true';
+		window.showLeftNav = read('showLeftNav', 'show_left_nav') === 'true';
+		window.scrollTarget = read('scrollTarget', 'scroll_target');
+		window.wopiSettingBaseUrl = read(
+			'wopiSettingBaseUrl',
+			'wopi_setting_base_url',
+		);
+		window.iframeType = read('iframeType', 'iframe_type') || 'user';
+		window.cssVars = read('cssVars', 'css_vars');
+		if (window.cssVars) {
+			window.cssVars = atob(window.cssVars);
+			const sheet = new CSSStyleSheet();
+			if (typeof (sheet as any).replace === 'function') {
+				(sheet as any).replace(window.cssVars);
+				(document as any).adoptedStyleSheets.push(sheet);
+			}
+		}
+		window.serviceRoot = read('serviceRoot', 'service_root');
+		window.versionHash = read('versionHash', 'version_hash');
+
+		// CSS theme switching reads <html data-theme>; the template's
+		// literal "%UI_THEME%" would never match. Set it from the URL.
+		const theme = urlParams.get('ui_theme');
+		if (theme && theme !== 'undefined' && !isPlaceholder(theme)) {
+			document.documentElement.setAttribute('data-theme', theme);
+		}
+	}
+
+	private validateJsonFile(file: File): Promise<any> {
+		return new Promise((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = (event) => {
+				try {
+					const content = event.target?.result as string;
+					const jsonData = JSON.parse(content);
+					resolve(jsonData);
+				} catch (error) {
+					reject(new Error(_('Invalid JSON file')));
+				}
+			};
+			reader.onerror = () => {
+				reject(new Error(_('Error reading file')));
+			};
+			reader.readAsText(file);
+		});
+	}
+
+	private getConfigSections(): SectionConfig[] {
+		if (this._configSections) return this._configSections;
+
+		this._configSections = [
+			{
+				id: 'autotext',
+				sectionTitle: _('Autotext'),
+				sectionDesc: _(
+					'Upload reusable text snippets (.bau). To insert the text in your document, type the shortcut for an AutoText entry and press F3.',
+				),
+				listId: 'autotextList',
+				inputId: 'autotextFile',
+				buttonId: 'uploadAutotextButton',
+				fileAccept: '.bau',
+				buttonText: _('Upload Autotext'),
+				uploadPath: this.PATH.autoTextUpload(),
+				element: null,
+			},
+			{
+				id: 'wordbook',
+				sectionTitle: _('Custom dictionaries'),
+				sectionDesc: _(
+					'Add or edit words in a spell check dictionary. Words in your wordbook (.dic) will be available for spelling checks.',
+				),
+				listId: 'wordbookList',
+				inputId: 'wordbookFile',
+				buttonId: 'uploadWordbookButton',
+				fileAccept: '.dic',
+				buttonText: _('Upload Wordbook'),
+				uploadPath: this.PATH.wordBookUpload(),
+				element: null,
+			},
+			{
+				id: 'themes',
+				sectionTitle: _('Document themes'),
+				sectionDesc: _(
+					'Upload custom document themes (.theme). These define color palettes available under Format > Theme.',
+				),
+				listId: 'themesList',
+				inputId: 'themesFile',
+				buttonId: 'uploadThemesButton',
+				fileAccept: '.theme',
+				buttonText: _('Upload Theme'),
+				uploadPath: this.PATH.themesUpload(),
+				element: null,
+			},
+			{
+				id: 'extensions',
+				sectionTitle: _('Extensions'),
+				sectionDesc: _(
+					'Upload a packaged extension as a .zip; its contents (manifest.json, ...) are unpacked on the server.',
+				),
+				listId: 'extensionsList',
+				inputId: 'extensionsFile',
+				buttonId: 'uploadExtensionsButton',
+				fileAccept: '.zip',
+				buttonText: _('Upload Extension'),
+				uploadPath: this.PATH.extensionsUpload(),
+				element: null,
+			},
+		];
+
+		return this._configSections;
+	}
+
+	private insertConfigSections(data: ConfigData | null): void {
+		if (!this._allConfigSection) return;
+
+		this.getConfigSections().forEach((cfg) => {
+			if (cfg.enabledFor && cfg.enabledFor !== this.getConfigType()) {
+				return;
+			}
+
+			if (cfg.debugOnly && !window.enableDebug) {
+				return;
+			}
+
+			if (!data) {
+				cfg.element = this.createEmptySection(
+					cfg.element,
+					cfg.id,
+					cfg.sectionTitle,
+				);
+				return;
+			}
+
+			const sectionEl = this.createConfigSection(cfg);
+			const fileInput = sectionEl.querySelector<HTMLInputElement>(
+				`#${cfg.inputId}`,
+			);
+			const button = sectionEl.querySelector<HTMLButtonElement>(
+				`#${cfg.buttonId}`,
+			);
+
+			if (fileInput && button) {
+				button.addEventListener('click', () => {
+					fileInput.click();
+				});
+
+				fileInput.addEventListener('change', async () => {
+					if (fileInput.files?.length) {
+						if (cfg.uploadPath === this.PATH.wordBookUpload()) {
+							this.wordbook.wordbookValidation(
+								cfg.uploadPath,
+								fileInput.files[0],
+							);
+						} else {
+							let file = fileInput.files[0];
+
+							this.uploadFile(cfg.uploadPath, file);
+						}
+						fileInput.value = '';
+					}
+				});
+			}
+
+			cfg.element = this.mountConfigSection(
+				this._allConfigSection!,
+				cfg.element,
+				sectionEl,
+			);
+		});
+	}
+
+	private async fetchAndPopulateSharedConfigs(): Promise<void> {
+		try {
+			this.populateSharedConfigUI(null);
+			this.setupLeftNavbar();
+			const data = await this.settingsStorage.fetchSettingsConfig();
+			await this.populateSharedConfigUI(data);
+			console.debug('Shared config data: ', data);
+		} catch (error: unknown) {
+			// A guest / anonymous session has no per-user settings: the host
+			// rejects the config request with a client error (for example a 400
+			// when there is no user context), or the settings URL and token were
+			// never provided. Say plainly that settings need a signed-in user,
+			// and keep the generic message for server or network failures.
+			const status = (error as any)?.status;
+			const noSettingsStore = !window.wopiSettingBaseUrl || !window.accessToken;
+			const notAuthorized = status === 400 || status === 401 || status === 403;
+			const isGuest = !isCODesktop && (noSettingsStore || notAuthorized);
+			if (isGuest) {
+				// The dialog has nothing to offer a guest, so close it when they
+				// dismiss the message rather than leaving an empty dialog open.
+				SettingIframe.showErrorModal(
+					_('Settings are only available to signed-in users.'),
+					() =>
+						window.parent.postMessage(
+							JSON.stringify({ MessageId: 'settings-cancel' }),
+							parentTargetOrigin(),
+						),
+				);
+			} else {
+				SettingIframe.showErrorModal(
+					_('Something went wrong. Please try to refresh the page.'),
+				);
+			}
+			console.error('Error fetching shared config:', error);
+		}
+
+		this.scrollWindowTargetIntoView();
+	}
+
+	private createConfigSection(config: SectionConfig): HTMLDivElement {
+		const sectionEl = document.createElement('div');
+		sectionEl.classList.add('section');
+		sectionEl.id = config.id;
+
+		sectionEl.appendChild(this.createHeading(config.sectionTitle, 'h3'));
+		sectionEl.appendChild(this.createParagraph(config.sectionDesc));
+		sectionEl.appendChild(this.createUnorderedList(config.listId));
+		sectionEl.appendChild(
+			this.createFileInput(config.inputId, config.fileAccept),
+		);
+		sectionEl.appendChild(
+			this.createButton(config.buttonId, config.buttonText),
+		);
+
+		return sectionEl;
+	}
+
+	private createEmptySection(
+		current: HTMLElement | null,
+		id: string,
+		heading: string,
+	): HTMLElement {
+		if (current) return current;
+
+		const section = document.createElement('div');
+		section.classList.add('section');
+		section.id = id;
+		section.style.display = 'none';
+		section.appendChild(this.createHeading(heading, 'h3'));
+
+		this._allConfigSection!.appendChild(section);
+		return section;
+	}
+
+	private mountConfigSection(
+		container: HTMLElement,
+		current: HTMLElement | null,
+		next: HTMLElement,
+	): HTMLElement {
+		if (current && current.parentNode === container) {
+			current.replaceWith(next);
+		} else {
+			container.appendChild(next);
+		}
+		return next;
+	}
+
+	private createHeading(text: string, level: 'h1' | 'h2' | 'h3' = 'h3') {
+		const headingEl = document.createElement(level);
+		headingEl.textContent = text;
+		return headingEl;
+	}
+
+	private createParagraph(text: string) {
+		const pEl = document.createElement('p');
+		pEl.textContent = text;
+		return pEl;
+	}
+
+	private createUnorderedList(id: string) {
+		const ulEl = document.createElement('ul');
+		ulEl.id = id;
+		return ulEl;
+	}
+
+	private createFileInput(id: string, accept: string) {
+		const inputEl = document.createElement('input');
+		inputEl.type = 'file';
+		inputEl.classList.add('hidden');
+		inputEl.id = id;
+		inputEl.accept = accept;
+		return inputEl;
+	}
+
+	private createTextInput(
+		id: string,
+		placeholder: string = '',
+		text: string = '',
+		onChangeHandler = (input) => {},
+	) {
+		const inputEl = document.createElement('input');
+		inputEl.type = 'text';
+		inputEl.id = id;
+		inputEl.value = text;
+		inputEl.placeholder = placeholder;
+		inputEl.classList.add('dic-input-container');
+
+		inputEl.addEventListener('change', () => {
+			onChangeHandler(inputEl);
+		});
+		return inputEl;
+	}
+
+	private createSelectInput(
+		id: string,
+		options: Array<{ value: string; label: string }>,
+		selectedValue: string,
+		onChangeHandler = (select) => {},
+	) {
+		const selectEl = document.createElement('select');
+		selectEl.id = id;
+		selectEl.classList.add('dic-input-container');
+
+		options.forEach((option) => {
+			const optionEl = document.createElement('option');
+			optionEl.value = option.value;
+			optionEl.textContent = option.label;
+			selectEl.appendChild(optionEl);
+		});
+
+		selectEl.value = selectedValue;
+
+		selectEl.addEventListener('change', () => {
+			onChangeHandler(selectEl);
+		});
+		return selectEl;
+	}
+
+	private createTextArea(
+		id: string,
+		placeholder: string = '',
+		text: string = '',
+		onChangeHandler = (textarea) => {},
+	) {
+		const textareaEl = document.createElement('textarea');
+		textareaEl.id = id;
+		textareaEl.value = text.replace(/\\n/g, '\n');
+		textareaEl.placeholder = placeholder;
+		textareaEl.classList.add('dic-input-container', 'signature-textarea');
+		textareaEl.rows = 6;
+
+		textareaEl.addEventListener('change', () => {
+			onChangeHandler(textareaEl);
+		});
+		return textareaEl;
+	}
+
+	private createButton(id: string, text: string) {
+		const buttonEl = document.createElement('button');
+		buttonEl.id = id;
+		buttonEl.type = 'button';
+		buttonEl.classList.add(
+			'inline-button',
+			'button',
+			'button--text-only',
+			'button--vue-secondary',
+		);
+
+		const wrapperSpan = document.createElement('span');
+		wrapperSpan.classList.add('button__wrapper');
+
+		const textSpan = document.createElement('span');
+		textSpan.classList.add('button__text');
+		textSpan.textContent = text; // Safely set text content
+		wrapperSpan.appendChild(textSpan);
+
+		buttonEl.appendChild(wrapperSpan);
+
+		return buttonEl;
+	}
+
+	private async fetchWordbookFile(fileId: string): Promise<void> {
+		this.wordbook.startLoader();
+		try {
+			const textValue = await this.settingsStorage.fetchSettingFile(fileId);
+
+			if (!textValue) {
+				throw new Error('Failed to fetch wordbook file');
+			}
+
+			const wordbook = await this.wordbook.parseWordbookFileAsync(textValue);
+			const fileName = this.getFilename(fileId, false);
+			this.wordbook.stopLoader();
+			this.wordbook.openWordbookEditor(fileName, wordbook);
+		} catch (error: unknown) {
+			const message = error instanceof Error ? error.message : 'Unknown error';
+			console.error(`Error uploading file: ${message}`);
+			SettingIframe.showErrorModal(
+				_(
+					'Something went wrong while fetching wordbook. Please try to refresh the page.',
+				),
+			);
+			this.wordbook.stopLoader();
+		}
+	}
+	private createBrowserSettingForm(sharedConfigsContainer: HTMLElement): void {
+		// On CODA the Interface Settings duplicate what the View menu / sidebar
+		// / zoom slider already persist via localStorage (and the dialog can't
+		// reach the engine's xcu anyway), so skip the whole section.
+		if (isCODesktop) return;
+		const editorContainer = document.createElement('div');
+		editorContainer.id = 'browser-setting';
+		editorContainer.className = 'section';
+		editorContainer.appendChild(this.createHeading(_('Interface Settings')));
+		editorContainer.appendChild(
+			this.createParagraph(_('Set default interface preferences.')),
+		);
+
+		const navContainer = this.createBrowserSettingTabsNav(editorContainer);
+
+		const commonTogglesData: Record<string, boolean> = {};
+
+		for (const [key, value] of Object.entries(this.browserSettingOptions)) {
+			// On CODA the layout is always Notebookbar and dark mode is toggled
+			// from the Notebookbar, so hide both toggles here.
+			if ((key === 'compactMode' || key === 'darkTheme') && isCODesktop)
+				continue;
+			// Include:
+			// - plain booleans
+			// - objects that have a customType (like compactToggle and defaultZoom)
+			if (
+				typeof value === 'boolean' ||
+				(typeof value === 'object' && value !== null && 'customType' in value)
+			) {
+				commonTogglesData[key] = value;
+			}
+		}
+
+		if (Object.keys(commonTogglesData).length > 0) {
+			const commonTogglesElement = this.renderSettingsOption(
+				commonTogglesData,
+				'common',
+			);
+			editorContainer.appendChild(commonTogglesElement);
+			const separator = document.createElement('hr');
+			separator.style.border = 'none';
+			separator.style.borderTop = '1px solid var(--settings-border)';
+			separator.style.marginTop = '1rem';
+			editorContainer.appendChild(separator);
+		}
+
+		const contentsContainer = this.createBrowserSettingContentsContainer();
+		const actionsContainer = this.createBrowserSettingActions(
+			sharedConfigsContainer,
+		);
+
+		editorContainer.appendChild(navContainer);
+		editorContainer.appendChild(contentsContainer);
+		editorContainer.appendChild(actionsContainer);
+
+		this._browserSettingSection = this.mountConfigSection(
+			sharedConfigsContainer,
+			this._browserSettingSection,
+			editorContainer,
+		);
+
+		setTimeout(() => {
+			const defaultTab = navContainer.querySelector(
+				'#bs-tab-spreadsheet',
+			) as HTMLElement;
+			if (defaultTab) {
+				defaultTab.click();
+			}
+		}, 0);
+
+		this.installSettingsHooks();
+		this.addSubElements();
+	}
+
+	private _setupSmartZoomTipAndDescription() {
+		const container: HTMLSpanElement | null = document.querySelector(
+			'#common-smartZoom-container',
+		);
+
+		if (!container) {
+			console.error('#common-smartZoom-container does not exist!');
+			return;
+		}
+
+		container.appendChild(
+			this.createParagraph(
+				_(
+					'When on, Writer fits the document to the viewport width on open. When off, the document opens at the Default Zoom level set below.',
+				),
+			),
+		);
+	}
+
+	private _updateZoomDropdownState() {
+		const smartZoomCheckbox: HTMLInputElement | null = document.querySelector(
+			'#common-smartZoom-input',
+		);
+		if (!smartZoomCheckbox) {
+			console.error('#common-smartZoom-input does not exist!');
+			return;
+		}
+
+		const defaultZoomDropdown: HTMLSelectElement | null =
+			document.querySelector('#common-defaultZoom-select');
+		if (!defaultZoomDropdown) {
+			console.error('#common-defaultZoom-select does not exist!');
+			return;
+		}
+
+		const defaultZoomLabel: HTMLHeadingElement | null = document.querySelector(
+			'#common-defaultZoom > .view-setting-small-label',
+		);
+		if (!defaultZoomLabel) {
+			console.error(
+				'#common-defaultZoom > .view-setting-small-label does not exist!',
+			);
+			return;
+		}
+
+		const updateDropdownState = () => {
+			defaultZoomDropdown.disabled = smartZoomCheckbox.checked;
+			if (smartZoomCheckbox.checked) {
+				defaultZoomLabel.classList.add('disabled-label');
+			} else {
+				defaultZoomLabel.classList.remove('disabled-label');
+			}
+		};
+
+		smartZoomCheckbox.addEventListener('change', () => {
+			updateDropdownState();
+		});
+
+		updateDropdownState();
+	}
+
+	/** The way we construct the list of toggles is really brittle, there's no
+	 * way to add tooltips to these checkboxes or some labels around them. A
+	 * quick hack for now is to get the element in this function and then
+	 * add tooltip to it, or insert something before/after the element using
+	 * the Element.before() and Element.after() methods.
+	 *
+	 * We have custom types to do fancy things, but adding tooltips or
+	 * static description labels around the widgets are stateless operations
+	 * i.e. they don't have much to do with the widget or it's state. So
+	 * customType doesn't work for this usecase.
+	 */
+	public addSubElements() {
+		this._setupSmartZoomTipAndDescription();
+	}
+
+	/*
+	 * this is where we setup state relations between various widgets. like
+	 * "disable that control when the checkbox is checked...". by the time this
+	 * function is called, all the controls exist, so we can query them here and
+	 * setup listeners...
+	 */
+	public installSettingsHooks() {
+		this._updateZoomDropdownState();
+	}
+
+	private createBrowserSettingTabsNav(
+		editorContainer: HTMLElement,
+	): HTMLDivElement {
+		const navContainer = document.createElement('div');
+		navContainer.className = 'browser-setting-tabs-nav';
+
+		const tabs = [
+			{ id: 'spreadsheet', label: 'Calc' },
+			{ id: 'text', label: 'Writer' },
+			{ id: 'presentation', label: 'Impress' },
+			{ id: 'drawing', label: 'Draw' },
+		];
+
+		tabs.forEach((tab) => {
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = `browser-setting-tab`;
+			btn.id = `bs-tab-${tab.id}`;
+			btn.textContent = tab.label;
+			btn.addEventListener('click', () => {
+				navContainer
+					.querySelectorAll('.browser-setting-tab')
+					.forEach((b) => b.classList.remove('active'));
+				btn.classList.add('active');
+
+				const contentsContainer = editorContainer.querySelector(
+					'#tab-contents-browserSetting',
+				) as HTMLElement;
+				contentsContainer.innerHTML = '';
+				if (this.browserSettingOptions && this.browserSettingOptions[tab.id]) {
+					const renderedTree = this.renderSettingsOption(
+						this.browserSettingOptions[tab.id],
+						tab.id,
+					);
+					renderedTree.classList.add('browser-settings-grid');
+					contentsContainer.appendChild(renderedTree);
+				} else {
+					contentsContainer.textContent = _(
+						'No settings available for {0}',
+					).replace('{0}', tab.label);
+				}
+			});
+			navContainer.appendChild(btn);
+		});
+		return navContainer;
+	}
+
+	private createBrowserSettingContentsContainer(): HTMLDivElement {
+		const contentsContainer = document.createElement('div');
+		contentsContainer.id = 'tab-contents-browserSetting';
+		contentsContainer.textContent = _('Select a tab to browser settings.');
+		return contentsContainer;
+	}
+
+	private createBrowserSettingActions(
+		sharedConfigsContainer: HTMLElement,
+	): HTMLDivElement {
+		// In the dialog (left nav present) the modal's own Save/Cancel handles
+		// saving, so skip these redundant per-section actions.
+		if (window.showLeftNav) return document.createElement('div');
+
+		const actionsContainer = document.createElement('div');
+		actionsContainer.classList.add('browser-settings-editor-actions');
+
+		const resetButton = this.createButtonWithIcon(
+			'browser-settings-reset-button',
+			'reset', // Use icon key
+			_('Reset to default Document settings'),
+			['button--vue-secondary', 'xcu-reset-icon'],
+			async (button) => {
+				const confirmed = window.confirm(
+					_('Are you sure you want to reset Document settings?'),
+				);
+				if (!confirmed) {
+					return;
+				}
+				this.browserSettingOptions = JSON.parse(
+					JSON.stringify(defaultBrowserSetting),
+				);
+				this.createBrowserSettingForm(sharedConfigsContainer);
+			},
+			true, // icon-only
+		);
+		actionsContainer.appendChild(resetButton);
+
+		const saveButton = this.createButtonWithText(
+			'browser-settings-save-button',
+			_('Save'),
+			_('Save Document settings'),
+			['button-primary'],
+			async (button) => {
+				button.disabled = true;
+				this.collectBrowserSettingsFromUI(this._browserSettingSection!);
+
+				const file = new File(
+					[JSON.stringify(this.browserSettingOptions)],
+					'browsersetting.json',
+					{
+						type: 'application/json',
+						lastModified: Date.now(),
+					},
+				);
+
+				await this.uploadFile(this.PATH.browserSettingsUpload(), file);
+				if (isCODesktop) {
+					(window.parent as any).postMobileMessage('SYNCSETTINGS');
+				}
+				button.disabled = false;
+			},
+		);
+		actionsContainer.appendChild(saveButton);
+
+		return actionsContainer;
+	}
+
+	private createMaterialDesignIconContainer(
+		iconSvgString: string,
+	): HTMLSpanElement {
+		const materialIconContainer = document.createElement('span');
+		materialIconContainer.setAttribute('aria-hidden', 'true');
+		materialIconContainer.setAttribute('role', 'img'); // Add role for accessibility where appropriate
+		materialIconContainer.classList.add('material-design-icon');
+		materialIconContainer.innerHTML = iconSvgString; // Safe as it's from trusted SVG_ICONS
+
+		return materialIconContainer;
+	}
+	// A small focusable info affordance that reveals explanatory text on hover
+	// or keyboard focus, keeping long guidance out of the form flow. The bubble
+	// is linked via aria-describedby so assistive tech reads it on focus.
+	private createInfoTooltip(text: string, bubbleId: string): HTMLElement {
+		const wrap = document.createElement('span');
+		/* todo: make it generic, remove ai- prefix, also adjust the css then. */
+		wrap.classList.add('ai-tip-wrap');
+
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.classList.add('ai-info-tip');
+		button.setAttribute('aria-label', text);
+		button.setAttribute('aria-describedby', bubbleId);
+		button.appendChild(
+			this.createMaterialDesignIconContainer(this.SVG_ICONS.info),
+		);
+
+		const bubble = document.createElement('span');
+		bubble.id = bubbleId;
+		bubble.setAttribute('role', 'tooltip');
+		bubble.classList.add('ai-tip-bubble');
+		bubble.textContent = text;
+
+		wrap.appendChild(button);
+		wrap.appendChild(bubble);
+		return wrap;
+	}
+
+	private createButtonWithIcon(
+		id: string,
+		iconKey: keyof typeof this.SVG_ICONS, // Use a type-safe key
+		title: string,
+		classes: string[],
+		onClickHandler: (button: HTMLButtonElement) => void,
+		isIconOnly: boolean = false,
+	): HTMLButtonElement {
+		const buttonEl = document.createElement('button');
+		if (id) {
+			buttonEl.id = id;
+		}
+		buttonEl.type = 'button';
+		buttonEl.classList.add('button', ...classes);
+		if (isIconOnly) {
+			buttonEl.classList.add('button--icon-only');
+		} else {
+			buttonEl.classList.add('button--text-only');
+		}
+		buttonEl.title = title;
+
+		const wrapperSpan = document.createElement('span');
+		wrapperSpan.classList.add('button__wrapper');
+		buttonEl.appendChild(wrapperSpan);
+
+		const iconSpan = document.createElement('span');
+		iconSpan.setAttribute('aria-hidden', 'true');
+		iconSpan.classList.add('button__icon');
+		wrapperSpan.appendChild(iconSpan);
+
+		// Now correctly creates the inner span and injects the SVG
+		iconSpan.appendChild(
+			this.createMaterialDesignIconContainer(this.SVG_ICONS[iconKey]),
+		);
+
+		if (!isIconOnly) {
+			const textSpan = document.createElement('span');
+			textSpan.classList.add('button__text');
+			textSpan.textContent = title;
+			wrapperSpan.appendChild(textSpan);
+		}
+
+		buttonEl.addEventListener('click', () => onClickHandler(buttonEl));
+		return buttonEl;
+	}
+
+	private createButtonWithText(
+		id: string,
+		text: string,
+		title: string,
+		classes: string[],
+		onClickHandler: (button: HTMLButtonElement) => void,
+	): HTMLButtonElement {
+		const buttonEl = document.createElement('button');
+		if (id) {
+			buttonEl.id = id;
+		}
+		buttonEl.type = 'button';
+		buttonEl.classList.add('button', 'button--text-only', ...classes);
+		buttonEl.title = title;
+
+		const wrapperSpan = document.createElement('span');
+		wrapperSpan.classList.add('button__wrapper');
+		buttonEl.appendChild(wrapperSpan);
+
+		const textSpan = document.createElement('span');
+		textSpan.classList.add('button__text');
+		textSpan.textContent = text;
+		wrapperSpan.appendChild(textSpan);
+
+		buttonEl.addEventListener('click', () => onClickHandler(buttonEl));
+		return buttonEl;
+	}
+
+	public renderSettingsOption(data: any, pathPrefix: string = ''): HTMLElement {
+		const container = document.createElement('div');
+		if (typeof data !== 'object' || data === null) {
+			container.textContent = String(data);
+			return container;
+		}
+		for (const key in data) {
+			// skip accessibilityState as it's only used for determining existing state of Help -> screen reader toggle button
+			if (key === 'accessibilityState') continue;
+
+			if (Object.prototype.hasOwnProperty.call(data, key)) {
+				const value = data[key];
+				const uniqueId = pathPrefix ? `${pathPrefix}-${key}` : key;
+				if (
+					typeof value === 'object' &&
+					value?.customType &&
+					this.customRenderers[value.customType]
+				) {
+					const customElement = this.customRenderers[value.customType](
+						key,
+						value,
+						uniqueId,
+					);
+					container.appendChild(customElement);
+					continue;
+				}
+				if (
+					typeof value === 'object' &&
+					value !== null &&
+					!Array.isArray(value)
+				) {
+					container.appendChild(this.createFieldset(key, value, uniqueId));
+				} else {
+					container.appendChild(
+						this.createCheckboxToggle(key, value, uniqueId, data),
+					);
+				}
+			}
+		}
+		return container;
+	}
+
+	private createFieldset(
+		key: string,
+		value: any,
+		uniqueId: string,
+	): HTMLFieldSetElement {
+		const fieldset = document.createElement('fieldset');
+		fieldset.classList.add('xcu-settings-fieldset');
+		if (uniqueId.startsWith('Grid-')) {
+			fieldset.classList.add('grid-options-fieldset');
+		}
+		const legend = document.createElement('legend');
+		legend.textContent = this.settingLabels[key] || key;
+		fieldset.appendChild(legend);
+		const childContent = this.renderSettingsOption(value, uniqueId);
+		fieldset.appendChild(childContent);
+		return fieldset;
+	}
+
+	// Helper to create a checkbox input element.
+	private createCheckboxInput(
+		id: string,
+		isChecked: boolean,
+		isDisabled: boolean,
+	): HTMLInputElement {
+		const inputCheckbox = document.createElement('input');
+		inputCheckbox.type = 'checkbox';
+		inputCheckbox.className = 'checkbox-radio-switch-input';
+		inputCheckbox.id = id + '-input';
+		inputCheckbox.checked = isChecked;
+		inputCheckbox.disabled = isDisabled;
+		return inputCheckbox;
+	}
+
+	private createCheckbox(
+		id: string,
+		isChecked: boolean,
+		labelText: string,
+		onClickHandler: (
+			checkboxInput: HTMLInputElement,
+			checkboxWrapper: HTMLSpanElement,
+		) => void,
+		isDisabled: boolean = false,
+		warningText: string | null = null,
+	): HTMLSpanElement {
+		const checkboxWrapper = document.createElement('span');
+		checkboxWrapper.className = `checkbox-radio-switch checkbox-radio-switch-checkbox ${isChecked ? '' : 'checkbox-radio-switch--checked'} checkbox-wrapper`;
+		id = id.replace(/\s/g, '');
+		checkboxWrapper.id = id + '-container';
+
+		// Use the new helper here
+		const inputCheckbox = this.createCheckboxInput(id, isChecked, isDisabled);
+		checkboxWrapper.appendChild(inputCheckbox);
+
+		const checkboxContent = document.createElement('span');
+		checkboxContent.className =
+			'checkbox-content checkbox-content-checkbox checkbox-content--has-text checkbox-radio-switch__content';
+		checkboxContent.id = id + '-content';
+		checkboxWrapper.appendChild(checkboxContent);
+
+		checkboxContent.appendChild(inputCheckbox);
+
+		const checkboxLabel = document.createElement('label');
+		checkboxLabel.className =
+			'checkbox-content__text checkbox-radio-switch__text';
+		checkboxLabel.textContent = labelText;
+		checkboxLabel.htmlFor = inputCheckbox.id;
+		checkboxContent.appendChild(checkboxLabel);
+
+		if (warningText) {
+			const container = document.createElement('div');
+			container.className = 'checkbox-content__inner';
+			container.appendChild(checkboxLabel);
+			const warningEl = document.createElement('label');
+			warningEl.className = 'ui-state-error-text';
+			warningEl.textContent = warningText;
+			container.appendChild(warningEl);
+			checkboxContent.appendChild(container);
+			checkboxContent.classList.add('checkbox-content--with-warning');
+		}
+
+		if (!isDisabled) {
+			let that = this;
+			const checkboxClickHandler = function () {
+				onClickHandler(inputCheckbox, checkboxWrapper);
+				if (checkboxWrapper.id === 'Grid-ShowGrid-container') {
+					that.toggleGridOptionsVisibility(checkboxWrapper);
+				}
+			};
+
+			inputCheckbox.addEventListener('click', checkboxClickHandler);
+			inputCheckbox.addEventListener('keydown', (event) => {
+				if (event.key === ' ' || event.key === 'Enter') {
+					event.preventDefault();
+					inputCheckbox.click();
+				}
+			});
+			if (checkboxWrapper.id === 'Grid-ShowGrid-container') {
+				// Set the initial state of Grid fieldsets' visibility
+				setTimeout(() => this.toggleGridOptionsVisibility(checkboxWrapper), 0);
+			}
+		} else {
+			checkboxWrapper.classList.add('checkbox-radio-switch--disabled');
+		}
+
+		return checkboxWrapper;
+	}
+
+	private createCheckboxToggle(
+		key: string,
+		value: boolean,
+		uniqueId: string,
+		data: any,
+	): HTMLSpanElement {
+		const labelText = this.settingLabels[key] || key;
+		let isDisabled = false;
+		let warningText: string | null = null;
+
+		if (key === 'lockAccessibilityOn') {
+			isDisabled = !window.enableAccessibility;
+			if (isDisabled) {
+				warningText = _(
+					'(Warning: Server accessibility must be enabled to toggle)',
+				);
+			}
+		}
+
+		return this.createCheckbox(
+			uniqueId,
+			value && !isDisabled,
+			labelText,
+			(inputCheckbox, checkboxWrapper) => {
+				checkboxWrapper.classList.toggle(
+					'checkbox-radio-switch--checked',
+					!inputCheckbox.checked,
+				);
+				data[key] = inputCheckbox.checked;
+			},
+			isDisabled,
+			warningText,
+		);
+	}
+
+	private collectBrowserSettingsFromUI(
+		browserSettingSection: HTMLElement,
+	): void {
+		const inputs = browserSettingSection.querySelectorAll<HTMLInputElement>(
+			'input.checkbox-radio-switch-input,select.dic-input-container',
+		);
+
+		inputs.forEach((input) => {
+			// Expected ID: section-setting-input (e.g., "writer-ShowSidebar-input")
+			const parts = input.id.split('-');
+			const controls = ['input', 'select'];
+			if (parts.length !== 3 || !controls.includes(parts[2])) return;
+
+			const [sectionRaw, settingKey] = parts;
+			let value: any = undefined;
+			switch (parts[2]) {
+				case 'input':
+					value = input.checked;
+					break;
+				case 'select':
+					value = input.value;
+					break;
+			}
+
+			if (sectionRaw === 'common') {
+				if (settingKey === 'defaultZoom') value = parseInt(value);
+
+				this.browserSettingOptions[settingKey] = value;
+
+				if (settingKey === 'lockAccessibilityOn')
+					this.browserSettingOptions['accessibilityState'] = value;
+			} else {
+				(this.browserSettingOptions[sectionRaw] as Record<string, boolean>)[
+					settingKey
+				] = value;
+			}
+		});
+	}
+
+	private customRenderers: Record<
+		string,
+		(key: string, value: any, uniqueId: string) => HTMLElement
+	> = {
+		compactToggle: this.renderCompactModeToggle.bind(this),
+		zoomDropdown: this.renderZoomDropdown.bind(this),
+	};
+
+	private renderCompactModeToggle(
+		key: string,
+		setting: any,
+		uniqueId: string,
+	): HTMLElement {
+		const container = document.createElement('div');
+		container.className = 'custom-compact-toggle';
+
+		const inputCheckbox = document.createElement('input');
+		inputCheckbox.type = 'checkbox';
+		inputCheckbox.className = 'checkbox-radio-switch-input';
+		inputCheckbox.id = uniqueId + '-input';
+		inputCheckbox.checked = setting.value;
+		inputCheckbox.style.display = 'none'; // hidden input for logic
+		container.appendChild(inputCheckbox);
+
+		const options = document.createElement('div');
+		options.className = 'toggle-options';
+
+		const select = (useCompact: boolean) => {
+			inputCheckbox.checked = useCompact;
+			setting.value = useCompact;
+			notebookImage.classList.toggle('selected', !useCompact);
+			compactImage.classList.toggle('selected', useCompact);
+		};
+
+		const notebookOption = this.createCompactToggleOption(
+			'Notebookbar.svg',
+			'Notebookbar',
+			_('Notebookbar view'),
+			!setting.value,
+			() => select(false),
+		);
+		const compactOption = this.createCompactToggleOption(
+			'Compact.svg',
+			'Compact',
+			_('Compact view'),
+			setting.value,
+			() => select(true),
+		);
+
+		const notebookImage = notebookOption.querySelector(
+			'.toggle-image',
+		) as HTMLImageElement;
+		const compactImage = compactOption.querySelector(
+			'.toggle-image',
+		) as HTMLImageElement;
+
+		options.appendChild(notebookOption);
+		options.appendChild(compactOption);
+		container.appendChild(options);
+
+		return container;
+	}
+
+	/*
+		This seems to be the only way to render a widget which is not checkbox,
+		atleast for the browser settings. `renderSettingsOption` adds a prefix to
+		the widget's id based on which section of browser settings the widget is.
+		`collectBrowserSettingsFromUI` then uses the id to get the value from the
+		html widget and then updates the values in `browserSettingOptions` which are
+		then written to the browsersetting.json file.
+
+		it's tempting to use just number for defaultZoom, but then in `renderSettingsOption`,
+		it's uncertain what to do with that number. with booleans it's clear that we need
+		a toggle. with numbers, it can be either of spinfield, dropdown, textinput...
+		`customType` handles that well by allowing us to handle these custom types separately.
+	*/
+	private renderZoomDropdown(
+		key: string,
+		setting: any,
+		uniqueId: string,
+	): HTMLElement {
+		const container: HTMLDivElement = document.createElement('div');
+		container.id = uniqueId;
+		container.classList.add('view-input-container');
+
+		const heading = this.createHeading(this.settingLabels.defaultZoom);
+		heading.classList.add('view-setting-small-label');
+		container.appendChild(heading);
+
+		const zoomOptions = ZOOM_LEVELS.map((zoom, index) => ({
+			value: index.toString(),
+			label: zoom.toString(),
+		}));
+
+		const getDefaultZoomValueId = function (zoom: number | undefined): string {
+			if (!zoom || zoom < 0 || zoom >= ZOOM_LEVELS.length)
+				return defaultBrowserSetting.defaultZoom.toString();
+			return zoom.toString();
+		};
+
+		const zoomDropdown = this.createSelectInput(
+			uniqueId + '-select',
+			zoomOptions,
+			getDefaultZoomValueId(setting.value),
+			(selected) => {
+				const zoomLevel = selected.value;
+				if (zoomLevel) setting.value = parseInt(zoomLevel);
+			},
+		);
+
+		container.appendChild(zoomDropdown);
+		return container;
+	}
+
+	private createCompactToggleOption(
+		imageSrc: string,
+		imageAlt: string,
+		labelText: string,
+		isSelected: boolean,
+		onClick: () => void,
+	): HTMLDivElement {
+		const optionDiv = document.createElement('div');
+		optionDiv.className = 'toggle-option';
+
+		const image = document.createElement('img');
+		let src = `${window.serviceRoot}/browser/${window.versionHash}/admin/images/${imageSrc}`;
+		if (isCODesktop) src = `admin/images/${imageSrc}`;
+		image.src = src;
+		image.alt = imageAlt;
+		image.className = `toggle-image ${isSelected ? 'selected' : ''}`;
+		optionDiv.appendChild(image);
+
+		const label = document.createElement('div');
+		label.textContent = labelText;
+		label.className = 'toggle-image-label';
+		optionDiv.appendChild(label);
+
+		image.addEventListener('click', onClick);
+
+		return optionDiv;
+	}
+
+	private async uploadFile(
+		filePath: string,
+		file: File,
+		currentFileUrl?: string,
+	): Promise<void> {
+		try {
+			await this.settingsStorage.uploadSettings(filePath, file, currentFileUrl);
+			await this.fetchAndPopulateSharedConfigs();
+		} catch (error: unknown) {
+			const message = error instanceof Error ? error.message : 'Unknown error';
+			console.error(`Error uploading file: ${message}`);
+			SettingIframe.showErrorModal(
+				_('Something went wrong while uploading the file. Please try again.'),
+			);
+		}
+	}
+
+	private populateList(
+		listId: string,
+		items: ConfigItem[],
+		category: string,
+	): void {
+		const listEl = document.getElementById(listId);
+		if (!listEl) return;
+
+		listEl.innerHTML = '';
+
+		items.forEach((item) => {
+			const fileName = this.getFilename(item.uri, false);
+			const li = document.createElement('li');
+			li.classList.add('list-item__wrapper');
+
+			const listItemDiv = document.createElement('div');
+			listItemDiv.classList.add('list-item');
+
+			listItemDiv.appendChild(this.createListItemAnchor(fileName));
+			listItemDiv.appendChild(
+				this.createListItemActions(item, category, fileName),
+			);
+
+			li.appendChild(listItemDiv);
+			listEl.appendChild(li);
+		});
+	}
+
+	private createListItemAnchor(fileName: string): HTMLDivElement {
+		const anchor = document.createElement('div');
+		anchor.classList.add('list-item__anchor');
+
+		const listItemContentDiv = document.createElement('div');
+		listItemContentDiv.classList.add('list-item-content');
+
+		const listItemContentMainDiv = document.createElement('div');
+		listItemContentMainDiv.classList.add('list-item-content__main');
+
+		const listItemContentNameDiv = document.createElement('div');
+		listItemContentNameDiv.classList.add('list-item-content__name');
+		listItemContentNameDiv.textContent = fileName;
+
+		listItemContentMainDiv.appendChild(listItemContentNameDiv);
+		listItemContentDiv.appendChild(listItemContentMainDiv);
+		anchor.appendChild(listItemContentDiv);
+
+		return anchor;
+	}
+
+	private createListItemActions(
+		item: ConfigItem,
+		category: string,
+		fileName: string,
+	): HTMLDivElement {
+		const extraActionsDiv = document.createElement('div');
+		extraActionsDiv.classList.add('list-item-content__extra-actions');
+
+		extraActionsDiv.appendChild(
+			this.createButtonWithIcon(
+				'', // No specific ID needed for list item buttons
+				'download', // Use icon key
+				item.uri, // Use URI as title for download link
+				['button--vue-secondary', 'download-icon'],
+				(button) => window.open(item.uri, '_blank', 'noopener'),
+				true,
+			),
+		);
+		extraActionsDiv.appendChild(
+			this.createButtonWithIcon(
+				'',
+				'delete', // Use icon key
+				_('Delete'),
+				['button--vue-secondary', 'delete-icon'],
+				async (button) => {
+					try {
+						const fileId =
+							this.settingConfigBasePath() + category + '/' + fileName;
+						await this.settingsStorage.deleteSettingsConfig(fileId);
+						await this.fetchAndPopulateSharedConfigs();
+					} catch (error: unknown) {
+						SettingIframe.showErrorModal(
+							_(
+								'Something went wrong while deleting the file. Please try refreshing the page.',
+							),
+						);
+						console.error('Error deleting file:', error);
+					}
+				},
+				true,
+			),
+		);
+
+		if (category === '/wordbook') {
+			extraActionsDiv.appendChild(
+				this.createButtonWithIcon(
+					'',
+					'edit', // Use icon key
+					_('Edit'),
+					['button--vue-secondary', 'edit-icon'],
+					async () => await this.fetchWordbookFile(item.uri),
+					true,
+				),
+			);
+		}
+		return extraActionsDiv;
+	}
+
+	private generateZoteroUI(data: ViewSettings, settingsContainer: HTMLElement) {
+		const zoteroContainer = document.createElement('div');
+		zoteroContainer.id = 'zotero-section';
+		zoteroContainer.classList.add('section');
+
+		zoteroContainer.appendChild(this.createHeading('Zotero'));
+		const zoteroDescription = this.createParagraph(
+			_(
+				'To use Zotero specify your API key here. You can create your API key in your ',
+			),
+		);
+		zoteroDescription.className = 'view-setting-description';
+
+		const zoteroAccountHref = 'https://www.zotero.org/settings/keys';
+		const zoteroAccountLink = document.createElement('a');
+		zoteroAccountLink.href = zoteroAccountHref;
+		zoteroAccountLink.target = '_blank';
+		zoteroAccountLink.textContent = _('Zotero account API settings');
+		// The dialog is in an iframe, and global.js's window.open override
+		// (which reroutes external links through the HYPERLINK bridge) lives
+		// on the parent window only - call through window.parent so CODA
+		// (Qt/Windows/macOS) hands the URL off to the system browser instead
+		// of letting the embedded webview navigate target=_blank itself.
+		zoteroAccountLink.addEventListener('click', (e: MouseEvent) => {
+			e.preventDefault();
+			window.parent.open(zoteroAccountHref, '_blank', 'noopener');
+		});
+
+		zoteroDescription.appendChild(zoteroAccountLink);
+		zoteroContainer.appendChild(zoteroDescription);
+
+		const zoteroDivContainer = document.createElement('div');
+		zoteroDivContainer.id = 'zotero-editor';
+		zoteroContainer.appendChild(zoteroDivContainer);
+
+		zoteroDivContainer.appendChild(
+			this.createViewSettingsTextBox('zoteroAPIKey', data, true),
+		);
+
+		zoteroContainer.appendChild(
+			this.createSettingsActions(
+				'zotero',
+				_('Zotero Settings'),
+				'viewsetting.json',
+				() => {
+					const defaultSettings = this.getDefaultViewSettings();
+					return {
+						...this._viewSetting,
+						zoteroAPIKey: defaultSettings.zoteroAPIKey,
+					};
+				},
+				() => this._viewSetting,
+				(settings) =>
+					this.uploadViewSettingFile(
+						'viewsetting.json',
+						JSON.stringify(settings),
+					),
+			),
+		);
+		this._zoteroSection = this.mountConfigSection(
+			settingsContainer,
+			this._zoteroSection,
+			zoteroContainer,
+		);
+	}
+
+	private generateDocSigningUI(
+		data: ViewSettings,
+		settingsContainer: HTMLElement,
+	) {
+		const docSigningContainer = document.createElement('div');
+		docSigningContainer.id = 'doc-signing-section';
+		docSigningContainer.classList.add('section');
+
+		docSigningContainer.appendChild(this.createHeading(_('Document Signing')));
+		const signingDesc = document.createElement('p');
+		signingDesc.className = 'view-setting-description';
+		signingDesc.textContent = _(
+			'To use document signing, specify your signing certificate, key and CA chain here.',
+		);
+		docSigningContainer.appendChild(signingDesc);
+
+		const docSigningDivContainer = document.createElement('div');
+		docSigningDivContainer.id = 'doc-signing-editor';
+		docSigningContainer.appendChild(docSigningDivContainer);
+
+		docSigningDivContainer.appendChild(
+			this.createViewSettingsTextBox('signatureCert', data, false, true),
+		);
+		docSigningDivContainer.appendChild(
+			this.createViewSettingsTextBox('signatureKey', data, false, true),
+		);
+		docSigningDivContainer.appendChild(
+			this.createViewSettingsTextBox('signatureCa', data, false, true),
+		);
+
+		docSigningContainer.appendChild(
+			this.createSettingsActions(
+				'document-signing',
+				_('Document Signing Settings'),
+				'viewsetting.json',
+				() => {
+					const defaultSettings = this.getDefaultViewSettings();
+					return {
+						...this._viewSetting,
+						signatureCert: defaultSettings.signatureCert,
+						signatureKey: defaultSettings.signatureKey,
+						signatureCa: defaultSettings.signatureCa,
+					};
+				},
+				() => this._viewSetting,
+				(settings) =>
+					this.uploadViewSettingFile(
+						'viewsetting.json',
+						JSON.stringify(settings),
+					),
+			),
+		);
+		this._docSigningSection = this.mountConfigSection(
+			settingsContainer,
+			this._docSigningSection,
+			docSigningContainer,
+		);
+	}
+
+	private generateAISettingsUI(
+		data: ViewSettings,
+		settingsContainer: HTMLElement,
+	) {
+		if (window.disableAISettings) {
+			return;
+		}
+
+		const aiContainer = document.createElement('div');
+		aiContainer.id = 'ai-section';
+		aiContainer.classList.add('section');
+
+		aiContainer.appendChild(this.createHeading(_('AI Assistant')));
+		const aiDesc = document.createElement('p');
+		aiDesc.className = 'view-setting-description';
+		aiDesc.textContent = _(
+			'Configure AI provider credentials and model. Models are fetched automatically when credentials change.',
+		);
+		aiContainer.appendChild(aiDesc);
+
+		const aiDivContainer = document.createElement('div');
+		aiDivContainer.id = 'ai-editor';
+		aiContainer.appendChild(aiDivContainer);
+
+		aiDivContainer.appendChild(this.createAISettingsBlock(data));
+
+		aiContainer.appendChild(
+			this.createSettingsActions(
+				'ai',
+				_('AI Assistant'),
+				'viewsetting.json',
+				() => {
+					const defaultSettings = this.getDefaultViewSettings();
+					return {
+						...this._viewSetting,
+						aiProviderURL: defaultSettings.aiProviderURL,
+						aiProviderAPIKey: defaultSettings.aiProviderAPIKey,
+						aiProviderModel: defaultSettings.aiProviderModel,
+						aiImageProviderURL: defaultSettings.aiImageProviderURL,
+						aiImageProviderAPIKey: defaultSettings.aiImageProviderAPIKey,
+						aiImageModel: defaultSettings.aiImageModel,
+						aiImageSize: defaultSettings.aiImageSize,
+						aiRequestTimeout: defaultSettings.aiRequestTimeout,
+					};
+				},
+				() => this._viewSetting,
+				(settings) =>
+					this.uploadViewSettingFile(
+						'viewsetting.json',
+						JSON.stringify(settings),
+					),
+			),
+		);
+		this._aiSection = this.mountConfigSection(
+			settingsContainer,
+			this._aiSection,
+			aiContainer,
+		);
+	}
+
+	private createViewSettingsTextBox(
+		key: keyof ViewSettings,
+		data: ViewSettings,
+		skipHeading: boolean = false,
+		isSmallHeading: boolean = false,
+	): HTMLDivElement {
+		const text = data[key] as string;
+		const label = this._viewSettingLabels[key] || key;
+
+		return this.createInputField(
+			key as string,
+			label,
+			text,
+			data,
+			skipHeading,
+			isSmallHeading,
+		);
+	}
+
+	private createAISettingsBlock(data: ViewSettings): HTMLDivElement {
+		const container = document.createElement('div');
+		container.id = 'ai-settings-container';
+
+		container.appendChild(this.createTextAIGroup(data));
+		container.appendChild(this.createImageAIGroup(data));
+
+		const timeoutBox = this.createViewSettingsTextBox(
+			'aiRequestTimeout',
+			data,
+			false,
+			true,
+		);
+		container.appendChild(timeoutBox);
+		const timeoutInput = timeoutBox.querySelector(
+			'#aiRequestTimeout',
+		) as HTMLInputElement | null;
+		if (timeoutInput) {
+			timeoutInput.placeholder = '300';
+			timeoutInput.type = 'number';
+			timeoutInput.min = '10';
+		}
+
+		this.attachAISettingsAutoFetch(data, container);
+		this.attachAIImageSettingsAutoFetch(data, container);
+
+		// Schedule unconditionally; fetchAIModels decides whether it has enough
+		// to run (a base URL for self-hosted, or a key for a cloud provider).
+		this.scheduleAIModelFetch(data);
+		this.scheduleAIImageModelFetch(data);
+
+		return container;
+	}
+
+	private createTextAIGroup(data: ViewSettings): HTMLFieldSetElement {
+		const group = document.createElement('fieldset');
+		group.classList.add('ai-settings-group');
+		const legend = document.createElement('legend');
+		legend.textContent = _('Text Generation');
+		group.appendChild(legend);
+
+		const providerOptions = AI_PROVIDERS.map((provider) => ({
+			value: provider.id,
+			label: provider.name,
+		}));
+
+		const providerField = document.createElement('div');
+		providerField.id = 'aiProvidercontainer';
+		providerField.classList.add('view-input-container');
+
+		const providerHeading = this.createHeading(
+			this._viewSettingLabels.aiProvider,
+		);
+		providerHeading.classList.add('view-setting-small-label');
+		providerField.appendChild(providerHeading);
+
+		const providerSelect = this.createSelectInput(
+			'aiProvider',
+			providerOptions,
+			this.getProviderIdFromUrl(data.aiProviderURL),
+			(selectEl) => {
+				const provider = this.getProviderById(selectEl.value);
+				if (provider && !provider.isCustom) {
+					data.aiProviderURL = provider.baseUrl;
+				}
+			},
+		);
+		providerField.appendChild(providerSelect);
+		group.appendChild(providerField);
+
+		group.appendChild(
+			this.createViewSettingsTextBox('aiProviderURL', data, false, true),
+		);
+		const customUrlContainer = group.querySelector(
+			'#aiProviderURLcontainer',
+		) as HTMLElement | null;
+		if (customUrlContainer) {
+			customUrlContainer.style.display = this.isCustomProviderSelected(
+				group,
+				data,
+			)
+				? 'block'
+				: 'none';
+		}
+		const customUrlInput = group.querySelector(
+			'#aiProviderURL',
+		) as HTMLInputElement | null;
+		if (customUrlInput) {
+			customUrlInput.placeholder = _('e.g.') + ' http://localhost:11434';
+		}
+
+		group.appendChild(
+			this.createViewSettingsTextBox('aiProviderAPIKey', data, false, true),
+		);
+		const apiKeyInput = group.querySelector(
+			'#aiProviderAPIKey',
+		) as HTMLInputElement | null;
+		if (apiKeyInput && !data.aiProviderAPIKeyStored) {
+			apiKeyInput.placeholder = _(
+				'Leave empty if your server does not require one',
+			);
+		}
+
+		const modelField = document.createElement('div');
+		modelField.id = 'aiModelcontainer';
+		modelField.classList.add('view-input-container');
+
+		const modelHeading = this.createHeading(
+			this._viewSettingLabels.aiProviderModel,
+		);
+		modelHeading.classList.add('view-setting-small-label');
+
+		const modelLabelRow = document.createElement('div');
+		modelLabelRow.classList.add('ai-label-row');
+		modelLabelRow.appendChild(modelHeading);
+		modelLabelRow.appendChild(
+			this.createInfoTooltip(
+				_(
+					'For document actions (inspecting and editing), choose a model with native function/tool calling, such as gpt-4o, llama3.1, or qwen2.5. Models without it (e.g. base llama3, gemma) can still chat but cannot use document tools.',
+				),
+				'aiModelTip',
+			),
+		);
+		modelField.appendChild(modelLabelRow);
+
+		const modelSelect = this.createSelectInput(
+			'aiProviderModel',
+			this.initialModelOptions(data.aiProviderModel),
+			data.aiProviderModel || '',
+			(selectEl) => {
+				data.aiProviderModel = selectEl.value;
+			},
+		);
+		modelSelect.disabled = true;
+		modelField.appendChild(modelSelect);
+
+		group.appendChild(modelField);
+
+		const status = document.createElement('div');
+		status.id = 'ai-model-status';
+		status.className = 'ai-model-status';
+		group.appendChild(status);
+
+		if (this.getProviderIdFromUrl(data.aiProviderURL) === 'custom') {
+			this._lastCustomAIProviderURL = data.aiProviderURL;
+		}
+
+		this.syncAISettingsVisibility(data, group);
+
+		return group;
+	}
+
+	private createImageAIGroup(data: ViewSettings): HTMLFieldSetElement {
+		const group = document.createElement('fieldset');
+		group.classList.add('ai-settings-group');
+		const legend = document.createElement('legend');
+		legend.textContent = _('Image Generation');
+		group.appendChild(legend);
+
+		// Provider dropdown with "Same as Text AI" option
+		const imageProviderOptions = [
+			{ value: '', label: _('Same as Text AI') },
+			...AI_PROVIDERS.map((provider) => ({
+				value: provider.id,
+				label: provider.name,
+			})),
+		];
+
+		const providerField = document.createElement('div');
+		providerField.id = 'aiImageProvidercontainer';
+		providerField.classList.add('view-input-container');
+
+		const providerHeading = this.createHeading(
+			this._viewSettingLabels.aiImageProvider,
+		);
+		providerHeading.classList.add('view-setting-small-label');
+		providerField.appendChild(providerHeading);
+
+		const selectedImageProvider = data.aiImageProviderURL
+			? this.getProviderIdFromUrl(data.aiImageProviderURL)
+			: '';
+
+		const providerSelect = this.createSelectInput(
+			'aiImageProvider',
+			imageProviderOptions,
+			selectedImageProvider,
+			(selectEl) => {
+				if (selectEl.value === '') {
+					data.aiImageProviderURL = '';
+				} else {
+					const provider = this.getProviderById(selectEl.value);
+					if (provider && !provider.isCustom) {
+						data.aiImageProviderURL = provider.baseUrl;
+					}
+				}
+			},
+		);
+		providerField.appendChild(providerSelect);
+		group.appendChild(providerField);
+
+		group.appendChild(
+			this.createViewSettingsTextBox('aiImageProviderURL', data, false, true),
+		);
+		const imageUrlContainer = group.querySelector(
+			'#aiImageProviderURLcontainer',
+		) as HTMLElement | null;
+		if (imageUrlContainer) {
+			imageUrlContainer.style.display =
+				selectedImageProvider === 'custom' ? 'block' : 'none';
+		}
+		const imageUrlInput = group.querySelector(
+			'#aiImageProviderURL',
+		) as HTMLInputElement | null;
+		if (imageUrlInput) {
+			imageUrlInput.placeholder = _('e.g.') + ' http://localhost:11434';
+		}
+
+		group.appendChild(
+			this.createViewSettingsTextBox(
+				'aiImageProviderAPIKey',
+				data,
+				false,
+				true,
+			),
+		);
+		const imageApiKeyInput = group.querySelector(
+			'#aiImageProviderAPIKey',
+		) as HTMLInputElement | null;
+		if (imageApiKeyInput) {
+			imageApiKeyInput.type = 'password';
+			if (!data.aiImageProviderAPIKeyStored) {
+				imageApiKeyInput.placeholder = _('Leave empty to use Text AI key');
+			}
+		}
+
+		const modelField = document.createElement('div');
+		modelField.id = 'aiImageModelcontainer';
+		modelField.classList.add('view-input-container');
+
+		const modelHeading = this.createHeading(
+			this._viewSettingLabels.aiImageModel,
+		);
+		modelHeading.classList.add('view-setting-small-label');
+		modelField.appendChild(modelHeading);
+
+		const modelSelect = this.createSelectInput(
+			'aiImageModel',
+			this.initialModelOptions(data.aiImageModel),
+			data.aiImageModel || '',
+			(selectEl) => {
+				data.aiImageModel = selectEl.value;
+			},
+		);
+		modelSelect.disabled = true;
+		modelField.appendChild(modelSelect);
+		group.appendChild(modelField);
+
+		const status = document.createElement('div');
+		status.id = 'ai-image-model-status';
+		status.className = 'ai-model-status';
+		group.appendChild(status);
+
+		group.appendChild(
+			this.createViewSettingsTextBox('aiImageSize', data, false, true),
+		);
+		const imageSizeInput = group.querySelector(
+			'#aiImageSize',
+		) as HTMLInputElement | null;
+		if (imageSizeInput) {
+			imageSizeInput.placeholder = '1024x1024';
+			imageSizeInput.addEventListener('input', () => {
+				const val = imageSizeInput.value.trim();
+				if (val === '' || /^\d+x\d+$/.test(val)) {
+					const parts = val ? val.split('x') : [];
+					const valid =
+						val === '' || (Number(parts[0]) > 0 && Number(parts[1]) > 0);
+					imageSizeInput.style.borderColor = valid ? '' : 'red';
+					if (valid) {
+						data.aiImageSize = val;
+					}
+				} else {
+					imageSizeInput.style.borderColor = 'red';
+				}
+			});
+		}
+
+		if (
+			data.aiImageProviderURL &&
+			this.getProviderIdFromUrl(data.aiImageProviderURL) === 'custom'
+		) {
+			this._lastCustomAIImageProviderURL = data.aiImageProviderURL;
+		}
+
+		return group;
+	}
+
+	private syncAISettingsVisibility(
+		data: ViewSettings,
+		root: ParentNode = document,
+	): void {
+		const isCustomProvider = this.isCustomProviderSelected(root, data);
+		const customUrlContainer = root.querySelector(
+			'#aiProviderURLcontainer',
+		) as HTMLElement | null;
+		if (customUrlContainer) {
+			customUrlContainer.style.display = isCustomProvider ? 'block' : 'none';
+		}
+	}
+
+	private attachAISettingsAutoFetch(
+		data: ViewSettings,
+		root: ParentNode = document,
+	): void {
+		const providerInput = root.querySelector(
+			'#aiProvider',
+		) as HTMLSelectElement | null;
+		const apiKeyInput = root.querySelector(
+			'#aiProviderAPIKey',
+		) as HTMLInputElement | null;
+		const customUrlInput = root.querySelector(
+			'#aiProviderURL',
+		) as HTMLInputElement | null;
+		const modelSelect = root.querySelector(
+			'#aiProviderModel',
+		) as HTMLSelectElement | null;
+
+		const queueFetch = () => {
+			this._aiConfigDirty = true;
+			this.scheduleAIModelFetch(data);
+			// Re-fetch image models too when image inherits chat credentials
+			this.scheduleAIImageModelFetch(data);
+		};
+
+		providerInput?.addEventListener('change', () => {
+			const selectedProvider = this.getProviderById(providerInput.value);
+			if (selectedProvider && !selectedProvider.isCustom) {
+				if (customUrlInput) {
+					this._lastCustomAIProviderURL = customUrlInput.value;
+				}
+				data.aiProviderURL = selectedProvider.baseUrl;
+				if (customUrlInput) {
+					customUrlInput.value = selectedProvider.baseUrl;
+				}
+			} else if (customUrlInput) {
+				customUrlInput.value = this._lastCustomAIProviderURL;
+				data.aiProviderURL = customUrlInput.value;
+			} else {
+				data.aiProviderURL = '';
+			}
+			this.syncAISettingsVisibility(data, root);
+			queueFetch();
+		});
+
+		apiKeyInput?.addEventListener('input', () => {
+			data.aiProviderAPIKey = apiKeyInput.value;
+			// The typed value is now authoritative, not the stored one.
+			data.aiProviderAPIKeyStored = false;
+			queueFetch();
+		});
+
+		customUrlInput?.addEventListener('input', () => {
+			if (this.isCustomProviderSelected(root, data)) {
+				data.aiProviderURL = customUrlInput.value;
+				this._lastCustomAIProviderURL = customUrlInput.value;
+				queueFetch();
+			}
+		});
+
+		// On blur, rewrite the field to the canonical base URL (no trailing
+		// "/v1"), so the admin sees the value that will actually be stored.
+		customUrlInput?.addEventListener('change', () => {
+			if (this.isCustomProviderSelected(root, data)) {
+				const normalized = this.normalizeBaseUrl(customUrlInput.value);
+				customUrlInput.value = normalized;
+				data.aiProviderURL = normalized;
+				this._lastCustomAIProviderURL = normalized;
+			}
+		});
+
+		modelSelect?.addEventListener('change', () => {
+			this._aiConfigDirty = true;
+			data.aiProviderModel = modelSelect.value;
+		});
+	}
+
+	private attachAIImageSettingsAutoFetch(
+		data: ViewSettings,
+		root: ParentNode = document,
+	): void {
+		const providerInput = root.querySelector(
+			'#aiImageProvider',
+		) as HTMLSelectElement | null;
+		const apiKeyInput = root.querySelector(
+			'#aiImageProviderAPIKey',
+		) as HTMLInputElement | null;
+		const customUrlInput = root.querySelector(
+			'#aiImageProviderURL',
+		) as HTMLInputElement | null;
+		const modelSelect = root.querySelector(
+			'#aiImageModel',
+		) as HTMLSelectElement | null;
+
+		const queueFetch = () => {
+			this.scheduleAIImageModelFetch(data);
+		};
+
+		providerInput?.addEventListener('change', () => {
+			if (providerInput.value === '') {
+				// "Same as Text AI"
+				data.aiImageProviderURL = '';
+			} else {
+				const selectedProvider = this.getProviderById(providerInput.value);
+				if (selectedProvider && !selectedProvider.isCustom) {
+					if (customUrlInput) {
+						this._lastCustomAIImageProviderURL = customUrlInput.value;
+					}
+					data.aiImageProviderURL = selectedProvider.baseUrl;
+					if (customUrlInput) {
+						customUrlInput.value = selectedProvider.baseUrl;
+					}
+				} else if (customUrlInput) {
+					customUrlInput.value = this._lastCustomAIImageProviderURL;
+					data.aiImageProviderURL = customUrlInput.value;
+				} else {
+					data.aiImageProviderURL = '';
+				}
+			}
+			this.syncAIImageSettingsVisibility(data, root);
+			queueFetch();
+		});
+
+		apiKeyInput?.addEventListener('input', () => {
+			data.aiImageProviderAPIKey = apiKeyInput.value;
+			// The typed value is now authoritative, not the stored one.
+			data.aiImageProviderAPIKeyStored = false;
+			queueFetch();
+		});
+
+		customUrlInput?.addEventListener('input', () => {
+			const imageProvider = root.querySelector(
+				'#aiImageProvider',
+			) as HTMLSelectElement | null;
+			if (imageProvider?.value === 'custom') {
+				data.aiImageProviderURL = customUrlInput.value;
+				this._lastCustomAIImageProviderURL = customUrlInput.value;
+				queueFetch();
+			}
+		});
+
+		// On blur, rewrite the field to the canonical base URL (no trailing
+		// "/v1"), so the admin sees the value that will actually be stored.
+		customUrlInput?.addEventListener('change', () => {
+			const imageProvider = root.querySelector(
+				'#aiImageProvider',
+			) as HTMLSelectElement | null;
+			if (imageProvider?.value === 'custom') {
+				const normalized = this.normalizeBaseUrl(customUrlInput.value);
+				customUrlInput.value = normalized;
+				data.aiImageProviderURL = normalized;
+				this._lastCustomAIImageProviderURL = normalized;
+			}
+		});
+
+		modelSelect?.addEventListener('change', () => {
+			data.aiImageModel = modelSelect.value;
+		});
+	}
+
+	private syncAIImageSettingsVisibility(
+		data: ViewSettings,
+		root: ParentNode = document,
+	): void {
+		const imageProvider = root.querySelector(
+			'#aiImageProvider',
+		) as HTMLSelectElement | null;
+		const imageUrlContainer = root.querySelector(
+			'#aiImageProviderURLcontainer',
+		) as HTMLElement | null;
+		if (imageUrlContainer) {
+			imageUrlContainer.style.display =
+				imageProvider?.value === 'custom' ? 'block' : 'none';
+		}
+	}
+
+	private scheduleAIModelFetch(data: ViewSettings): void {
+		if (this._aiModelFetchTimeout) {
+			window.clearTimeout(this._aiModelFetchTimeout);
+		}
+		this._aiModelFetchTimeout = window.setTimeout(() => {
+			this.fetchAIModels(data);
+		}, 600);
+	}
+
+	private scheduleAIImageModelFetch(data: ViewSettings): void {
+		if (this._aiImageModelFetchTimeout) {
+			window.clearTimeout(this._aiImageModelFetchTimeout);
+		}
+		this._aiImageModelFetchTimeout = window.setTimeout(() => {
+			this.fetchAIImageModels(data);
+		}, 600);
+	}
+
+	private async fetchAIImageModels(data: ViewSettings): Promise<void> {
+		// Compute effective credentials (image-specific or fallback to chat)
+		const effectiveUrl =
+			this.normalizeBaseUrl(data.aiImageProviderURL || '') ||
+			this.normalizeBaseUrl(data.aiProviderURL || '');
+		const effectiveKey =
+			data.aiImageProviderAPIKey || data.aiProviderAPIKey || '';
+		const effectiveProviderId = this.getProviderIdFromUrl(effectiveUrl);
+		const provider = this.getProviderById(effectiveProviderId);
+		const isCustom = provider?.isCustom ?? effectiveProviderId === 'custom';
+
+		// Which saved key the server should read back: image key, else chat key.
+		const storedImageSecretField = data.aiImageProviderAPIKeyStored
+			? 'aiImageProviderAPIKey'
+			: data.aiProviderAPIKeyStored
+				? 'aiProviderAPIKey'
+				: '';
+		const canUseStoredKey =
+			!isCODesktop && !!storedImageSecretField && !!this._viewSettingFileUrl;
+
+		// As for text: a custom (self-hosted) image provider lists models with
+		// just a base URL; the pre-canned cloud providers still need a key.
+		if (!effectiveUrl || (!isCustom && !effectiveKey && !canUseStoredKey)) {
+			this.setAIImageStatus('', 'hidden');
+			this.resetAIImageModelSelect(data.aiImageModel);
+			return;
+		}
+
+		this._aiImageModelFetchSeq += 1;
+		const seq = this._aiImageModelFetchSeq;
+
+		this._aiImageModelFetchAbort?.abort();
+		this._aiImageModelFetchAbort = new AbortController();
+
+		this.setAIImageStatus(_('Fetching models...'), 'loading');
+
+		try {
+			const providerId = provider ? provider.id : effectiveProviderId;
+			let json: any;
+			if (isCODesktop) {
+				// No server proxy on the desktop; the native app fetches the models.
+				const body = await (window.parent as any).postMobileCall(
+					'FETCHAIMODELS ' +
+						JSON.stringify({
+							provider: providerId,
+							apiKey: effectiveKey,
+							baseUrl: effectiveUrl,
+						}),
+				);
+				json = JSON.parse(body);
+				if (json.error) throw new Error(json.error);
+			} else {
+				const formData = new FormData();
+				formData.append('provider', providerId);
+				formData.append('apiKey', effectiveKey);
+				formData.append('baseUrl', effectiveUrl);
+				if (!effectiveKey && canUseStoredKey) {
+					formData.append('currentFileUrl', this._viewSettingFileUrl);
+					formData.append('accessToken', window.accessToken ?? '');
+					formData.append('secretField', storedImageSecretField);
+				}
+
+				const response = await fetch(this.getAPIEndpoints().fetchModels, {
+					method: 'POST',
+					body: formData,
+					signal: this._aiImageModelFetchAbort.signal,
+				});
+
+				if (!response.ok) {
+					throw new Error(
+						this.describeModelFetchError(
+							response.status,
+							await response.text(),
+						),
+					);
+				}
+
+				json = await response.json();
+			}
+			const allModels = (json.data || []) as AIModelEntry[];
+			if (!Array.isArray(allModels) || allModels.length === 0) {
+				this.setAIImageStatus(_('No models found'), 'error');
+				return;
+			}
+
+			if (seq !== this._aiImageModelFetchSeq) {
+				return;
+			}
+
+			// Filter to image-capable models; fall back to everything if that
+			// would leave the dropdown empty (a custom provider may use a name
+			// we don't recognise).
+			const imageModels = allModels.filter(isImageModel);
+			const filtered = imageModels.length > 0 ? imageModels : allModels;
+			const modelIds = filtered.map((m) => m.id).filter(Boolean);
+			if (modelIds.length === 0) {
+				this.setAIImageStatus(_('No models found'), 'error');
+				return;
+			}
+
+			const selectedModel = modelIds.includes(data.aiImageModel)
+				? data.aiImageModel
+				: '';
+			data.aiImageModel = selectedModel;
+			this.updateAIImageModelSelect(modelIds, selectedModel);
+
+			this.setAIImageStatus(_('Models fetched successfully'), 'success');
+		} catch (error) {
+			if ((error as any)?.name === 'AbortError') {
+				return;
+			}
+			const message =
+				error instanceof Error ? error.message : _('Failed to fetch models');
+			this.setAIImageStatus(message, 'error');
+			this.resetAIImageModelSelect(data.aiImageModel);
+		}
+	}
+
+	private async fetchAIModels(data: ViewSettings): Promise<void> {
+		const providerId = this.getSelectedProviderId(data);
+		const provider = this.getProviderById(providerId);
+		if (!provider) {
+			this.setAIStatus(_('Invalid provider configuration'), 'error');
+			return;
+		}
+
+		const isCustom = provider.isCustom ?? false;
+		const baseUrl = isCustom
+			? this.normalizeBaseUrl(data.aiProviderURL || '')
+			: provider.baseUrl;
+		const apiKey = data.aiProviderAPIKey || '';
+
+		// No typed key, but a saved one the server can read back.
+		const canUseStoredKey =
+			!isCODesktop &&
+			!!data.aiProviderAPIKeyStored &&
+			!!this._viewSettingFileUrl;
+
+		// A self-hosted (custom) provider can list its models with just a base
+		// URL; the pre-canned cloud providers still need a key to reach theirs.
+		if (isCustom ? !baseUrl : !apiKey && !canUseStoredKey) {
+			this.setAIStatus('', 'hidden');
+			this.resetAIModelSelect(data.aiProviderModel);
+			return;
+		}
+
+		this._aiModelFetchSeq += 1;
+		const seq = this._aiModelFetchSeq;
+
+		this._aiModelFetchAbort?.abort();
+		this._aiModelFetchAbort = new AbortController();
+
+		this.setAIStatus(_('Fetching models...'), 'loading');
+
+		try {
+			let json: any;
+			if (isCODesktop) {
+				// No server proxy on the desktop; the native app fetches the models.
+				const body = await (window.parent as any).postMobileCall(
+					'FETCHAIMODELS ' +
+						JSON.stringify({ provider: provider.id, apiKey, baseUrl }),
+				);
+				json = JSON.parse(body);
+				if (json.error) throw new Error(json.error);
+			} else {
+				const formData = new FormData();
+				formData.append('provider', provider.id);
+				formData.append('apiKey', apiKey);
+				formData.append('baseUrl', baseUrl);
+				if (!apiKey && canUseStoredKey) {
+					formData.append('currentFileUrl', this._viewSettingFileUrl);
+					formData.append('accessToken', window.accessToken ?? '');
+					formData.append('secretField', 'aiProviderAPIKey');
+				}
+
+				const response = await fetch(this.getAPIEndpoints().fetchModels, {
+					method: 'POST',
+					body: formData,
+					signal: this._aiModelFetchAbort.signal,
+				});
+
+				if (!response.ok) {
+					throw new Error(
+						this.describeModelFetchError(
+							response.status,
+							await response.text(),
+						),
+					);
+				}
+
+				json = await response.json();
+			}
+			const allModels = (json.data || []) as AIModelEntry[];
+			if (!Array.isArray(allModels) || allModels.length === 0) {
+				this.setAIStatus(_('No models found'), 'error');
+				return;
+			}
+
+			if (seq !== this._aiModelFetchSeq) {
+				return;
+			}
+
+			// Filter to chat-capable models; fall back to everything if that
+			// would leave the dropdown empty.
+			const chatModels = allModels.filter(isChatModel);
+			const filtered = chatModels.length > 0 ? chatModels : allModels;
+			const modelIds = filtered.map((m) => m.id).filter(Boolean);
+			if (modelIds.length === 0) {
+				this.setAIStatus(_('No models found'), 'error');
+				return;
+			}
+
+			const selectedModel = modelIds.includes(data.aiProviderModel)
+				? data.aiProviderModel
+				: modelIds[0];
+			data.aiProviderModel = selectedModel;
+			this.updateAIModelSelect(modelIds, selectedModel);
+
+			this.setAIStatus(_('Models fetched successfully'), 'success');
+		} catch (error) {
+			if ((error as any)?.name === 'AbortError') {
+				return;
+			}
+			const message =
+				error instanceof Error ? error.message : _('Failed to fetch models');
+			this.setAIStatus(message, 'error');
+			this.resetAIModelSelect(data.aiProviderModel);
+		}
+	}
+
+	private updateAIModelSelect(modelIds: string[], selectedModel: string): void {
+		const modelSelect = document.getElementById(
+			'aiProviderModel',
+		) as HTMLSelectElement | null;
+		if (!modelSelect) {
+			return;
+		}
+		modelSelect.innerHTML = '';
+		modelIds.forEach((modelId) => {
+			const option = document.createElement('option');
+			option.value = modelId;
+			option.textContent = modelId;
+			modelSelect.appendChild(option);
+		});
+		modelSelect.value = selectedModel;
+		modelSelect.disabled = modelIds.length === 0;
+	}
+
+	private updateAIImageModelSelect(
+		modelIds: string[],
+		selectedModel: string,
+	): void {
+		const select = document.getElementById(
+			'aiImageModel',
+		) as HTMLSelectElement | null;
+		if (!select) return;
+		select.innerHTML = '';
+		const noneOpt = document.createElement('option');
+		noneOpt.value = '';
+		noneOpt.textContent = _('None (disable image generation)');
+		select.appendChild(noneOpt);
+		modelIds.forEach((modelId) => {
+			const option = document.createElement('option');
+			option.value = modelId;
+			option.textContent = modelId;
+			select.appendChild(option);
+		});
+		select.value = selectedModel;
+		select.disabled = false;
+	}
+
+	// Seed a model dropdown so a saved model still shows before (or without) a
+	// fresh fetch, which needs a key the browser no longer holds.
+	private initialModelOptions(
+		storedModel: string,
+	): Array<{ value: string; label: string }> {
+		const options = [{ value: '', label: _('Fetch models to select') }];
+		if (storedModel) {
+			options.push({ value: storedModel, label: storedModel });
+		}
+		return options;
+	}
+
+	private fillModelSelect(
+		select: HTMLSelectElement,
+		storedModel: string,
+	): void {
+		select.innerHTML = '';
+		this.initialModelOptions(storedModel).forEach((opt) => {
+			const option = document.createElement('option');
+			option.value = opt.value;
+			option.textContent = opt.label;
+			select.appendChild(option);
+		});
+		select.value = storedModel || '';
+		select.disabled = true;
+	}
+
+	private resetAIImageModelSelect(storedModel: string = ''): void {
+		const select = document.getElementById(
+			'aiImageModel',
+		) as HTMLSelectElement | null;
+		if (!select) return;
+		this.fillModelSelect(select, storedModel);
+	}
+
+	private resetAIModelSelect(storedModel: string = ''): void {
+		const modelSelect = document.getElementById(
+			'aiProviderModel',
+		) as HTMLSelectElement | null;
+		if (!modelSelect) {
+			return;
+		}
+		this.fillModelSelect(modelSelect, storedModel);
+	}
+
+	// Build a concise, user-facing message for a failed model fetch. The raw
+	// response body (which can be a verbose error page echoing the key and
+	// internal paths) is logged for diagnostics rather than shown to the user.
+	private describeModelFetchError(status: number, body: string): string {
+		if (body) {
+			console.warn(`fetch-models failed (HTTP ${status}): ${body}`);
+		}
+		// A 429 covers both a throttle and an exhausted quota. They need
+		// opposite advice, so tell them apart from the error body: waiting
+		// clears a throttle, but not a quota that is used up.
+		if (status === 429 && /insufficient_quota/.test(body)) {
+			return _('API quota exceeded - check your plan and billing details');
+		}
+		return (
+			AI_ERROR_MESSAGES[status] ||
+			_(
+				'Could not fetch models (HTTP {0}). Check the provider URL and API key.',
+			).replace('{0}', String(status))
+		);
+	}
+
+	private setAIStatus(message: string, state: AIStatusState = 'info'): void {
+		this.applyModelStatus('ai-model-status', message, state);
+	}
+
+	private setAIImageStatus(
+		message: string,
+		state: AIStatusState = 'info',
+	): void {
+		this.applyModelStatus('ai-image-model-status', message, state);
+	}
+
+	// Drive a model-fetch status line. The data-state attribute selects the
+	// alert styling and, by its presence, whether the line shows at all; a
+	// 'hidden' state or empty message clears it.
+	private applyModelStatus(
+		id: string,
+		message: string,
+		state: AIStatusState,
+	): void {
+		const status = document.getElementById(id);
+		if (!status) {
+			return;
+		}
+		if (state === 'hidden' || !message) {
+			status.textContent = '';
+			status.removeAttribute('data-state');
+			return;
+		}
+		status.textContent = message;
+		status.setAttribute('data-state', state);
+	}
+
+	private scrollWindowTargetIntoView() {
+		if (window.scrollTarget) {
+			const element: HTMLElement | null | undefined = document.getElementById(
+				window.scrollTarget,
+			);
+			if (element == null) {
+				console.error(
+					'window.scrollTarget element not found in settingsDialog, window.target (id): ' +
+						window.scrollTarget,
+				);
+				return;
+			}
+
+			element.scrollIntoView({
+				behavior: 'smooth',
+				block: 'center',
+				inline: 'start',
+			} as ScrollIntoViewOptions);
+			element.focus({ preventScroll: true });
+
+			/* change the object's opacity from 0.2 to 1.0 to grab user's attention. */
+			element.classList.add('element-grab-attention');
+		}
+	}
+
+	// Runs twice: first with `data === null` to drop in empty, hidden
+	// sections (heading only) so the left navbar can be built straight away,
+	// then with the real data to fill each section in. The headings are there
+	// from the start, so the navbar doesn't change as each section loads.
+	private async populateSharedConfigUI(data: ConfigData | null): Promise<void> {
+		const settingsContainer = this._allConfigSection;
+		if (!settingsContainer) return;
+
+		const isUserConfig = data ? data.kind === 'user' : !this.isAdmin();
+
+		const browserSettingButton = document.getElementById(
+			'uploadBrowserSettingsButton',
+		) as HTMLButtonElement | null;
+
+		if (browserSettingButton && data) {
+			if (data.browsersetting && data.browsersetting.length > 0) {
+				browserSettingButton.style.display = 'none';
+			} else {
+				browserSettingButton.style.removeProperty('display');
+			}
+		}
+
+		// Interface settings
+		if (isUserConfig && !isCODesktop) {
+			if (!data) {
+				this._browserSettingSection = this.createEmptySection(
+					this._browserSettingSection,
+					'browser-setting',
+					_('Interface Settings'),
+				);
+			} else {
+				if (data.browsersetting && data.browsersetting.length > 0) {
+					const browserSettingContent =
+						await this.settingsStorage.fetchSettingFile(
+							data.browsersetting[0].uri,
+						);
+					this.browserSettingOptions = browserSettingContent
+						? this.mergeWithDefault(
+								defaultBrowserSetting,
+								JSON.parse(browserSettingContent),
+							)
+						: defaultBrowserSetting;
+				} else {
+					this.browserSettingOptions = defaultBrowserSetting;
+				}
+				this.createBrowserSettingForm(settingsContainer);
+			}
+		}
+
+		// Document settings (xcu)
+		if (!isCODesktop) {
+			if (!data) {
+				this._xcuSection = this.createEmptySection(
+					this._xcuSection,
+					'xcu-section',
+					_('Document Settings'),
+				);
+			} else if (data.xcu && data.xcu.length > 0) {
+				const xcuFileContent = await this.settingsStorage.fetchSettingFile(
+					data.xcu[0].uri,
+				);
+				this.xcuEditor = new (window as any).Xcu(
+					this.getFilename(data.xcu[0].uri, false),
+					xcuFileContent,
+				);
+
+				const xcuContainer = document.createElement('div');
+				xcuContainer.id = 'xcu-section';
+				xcuContainer.classList.add('section');
+				const xcuSection = this.xcuEditor.createXcuEditorUI(xcuContainer);
+				this.appendXcuDebugUploadControls(xcuContainer, data);
+
+				this._xcuSection = this.mountConfigSection(
+					settingsContainer,
+					this._xcuSection,
+					xcuSection,
+				);
+			} else {
+				// If user doesn't have any xcu file, we generate with default settings...
+				try {
+					if (!this.xcuInitializationAttempted) {
+						this.xcuInitializationAttempted = true;
+						this.xcuEditor = new (window as any).Xcu('documentView.xcu', null);
+						await this.xcuEditor.generateXcuAndUpload();
+						return await this.fetchAndPopulateSharedConfigs();
+					} else {
+						this._xcuSection?.remove();
+						this._xcuSection = null;
+						console.warn('XCU file not found and automatic creation failed.');
+					}
+				} catch (error) {
+					console.error(
+						'Something went wrong while generating or uploading xcu file:',
+						error,
+					);
+					this._xcuSection?.remove();
+					this._xcuSection = null;
+				}
+			}
+		}
+
+		// AI settings
+		if (isUserConfig) {
+			if (!data && !window.disableAISettings) {
+				this._aiSection = this.createEmptySection(
+					this._aiSection,
+					'ai-section',
+					_('AI Assistant'),
+				);
+			} else if (data) {
+				let viewSetting = this.getDefaultViewSettings();
+				this._viewSettingFileUrl =
+					data.viewsetting && data.viewsetting.length > 0
+						? data.viewsetting[0].uri
+						: '';
+				if (data.viewsetting && data.viewsetting.length > 0) {
+					const fetchContent = await this.settingsStorage.fetchSettingFile(
+						data.viewsetting[0].uri,
+					);
+					if (fetchContent) {
+						// Merge with default values to ensure all fields are present
+						viewSetting = this.mergeWithDefault(
+							viewSetting,
+							JSON.parse(fetchContent),
+						);
+					}
+				}
+				this._viewSetting = viewSetting;
+				this._viewSetting.aiProviderURL =
+					this.normalizeBaseUrl(viewSetting.aiProviderURL || '') ||
+					this.getDefaultAIProviderURL();
+				// An empty image URL means "Same as Text AI", so keep it empty
+				// rather than falling back to a default.
+				this._viewSetting.aiImageProviderURL = this.normalizeBaseUrl(
+					viewSetting.aiImageProviderURL || '',
+				);
+				this._aiConfigDirty = false;
+				this.generateAISettingsUI(viewSetting, settingsContainer);
+			}
+		}
+
+		// Autotext, Custom dictionaries and Document themes
+		if (!isCODesktop) {
+			this.insertConfigSections(data);
+		}
+
+		// Document Signing and Zotero
+		if (isUserConfig) {
+			if (!data) {
+				// On the Windows app, signing uses the native Windows certificate
+				// store, so the Document Signing section is not offered here.
+				if (!isWindowsApp)
+					this._docSigningSection = this.createEmptySection(
+						this._docSigningSection,
+						'doc-signing-section',
+						_('Document Signing'),
+					);
+				this._zoteroSection = this.createEmptySection(
+					this._zoteroSection,
+					'zotero-section',
+					'Zotero',
+				);
+			} else {
+				if (!isWindowsApp)
+					this.generateDocSigningUI(this._viewSetting, settingsContainer);
+				this.generateZoteroUI(this._viewSetting, settingsContainer);
+			}
+		}
+
+		this.setupLeftNavbar();
+
+		if (data) {
+			if (data.autotext)
+				this.populateList('autotextList', data.autotext, '/autotext');
+			if (data.wordbook)
+				this.populateList('wordbookList', data.wordbook, '/wordbook');
+			if (data.xcu) this.populateList('XcuList', data.xcu, '/xcu');
+			if (data.themes) this.populateList('themesList', data.themes, '/themes');
+			if (data.extensions)
+				this.populateList('extensionsList', data.extensions, '/extensions');
+		}
+
+		var navItem = document.querySelector<HTMLElement>(
+			'#settings-nav .settings-nav-item',
+		);
+		if (navItem) navItem.focus();
+	}
+
+	private appendXcuDebugUploadControls(
+		xcuContainer: HTMLElement,
+		data: ConfigData,
+	): void {
+		if (!window.enableDebug) return;
+
+		const list = this.createUnorderedList('XcuList');
+		const fileInput = this.createFileInput('XcuFile', '.xcu');
+		// TODO: replace btn with rich interface (toggles)
+		const button = this.createButton('uploadXcuButton', _('Upload Xcu'));
+
+		if (data.xcu && data.xcu.length > 0) {
+			button.style.display = 'none';
+		}
+
+		button.addEventListener('click', () => fileInput.click());
+		fileInput.addEventListener('change', () => {
+			if (fileInput.files?.length) {
+				this.uploadFile(this.PATH.XcuUpload(), fileInput.files[0]);
+				fileInput.value = '';
+			}
+		});
+
+		xcuContainer.appendChild(list);
+		xcuContainer.appendChild(fileInput);
+		xcuContainer.appendChild(button);
+	}
+
+	private setupLeftNavbar(): void {
+		if (this.isAdmin()) return;
+		if (!window.showLeftNav) return;
+
+		// Prevent double scrollbars
+		document.body.style.margin = '0';
+
+		const content = this._allConfigSection;
+		if (!content) return;
+
+		const newNav = document.createElement('nav');
+		newNav.id = 'settings-nav';
+
+		if (this._sectionObserver) {
+			this._sectionObserver.disconnect();
+		}
+
+		this._visibleSections.clear();
+
+		const observerOptions = {
+			root: content,
+			rootMargin: '-30px 0px 0px 0px',
+		};
+
+		this._sectionObserver = new IntersectionObserver((entries) => {
+			entries.forEach((entry) => {
+				if (entry.isIntersecting) {
+					this._visibleSections.add(entry.target);
+				} else {
+					this._visibleSections.delete(entry.target);
+				}
+			});
+
+			let activeSection: Element | null = null;
+			let minTop = Infinity;
+
+			for (const section of Array.from(this._visibleSections)) {
+				const rect = section.getBoundingClientRect();
+				if (rect.top < minTop) {
+					minTop = rect.top;
+					activeSection = section;
+				}
+			}
+
+			if (activeSection) {
+				const id = activeSection.id;
+				newNav.querySelectorAll('.settings-nav-item').forEach((link) => {
+					if (link.getAttribute('href') === '#' + id) {
+						link.classList.add('active');
+					} else {
+						link.classList.remove('active');
+					}
+				});
+			}
+		}, observerOptions);
+
+		content.querySelectorAll('.section').forEach((section) => {
+			this._sectionObserver?.observe(section);
+			const header = section.querySelector('h3');
+			if (header) {
+				const link = document.createElement('a');
+				link.textContent = header.textContent;
+				link.classList.add('settings-nav-item');
+				link.href = '#' + section.id;
+				newNav.appendChild(link);
+			}
+		});
+
+		const oldNav = document.getElementById('settings-nav');
+		if (oldNav) {
+			oldNav.replaceWith(newNav);
+		} else {
+			let wrapper = document.getElementById('settingIframe');
+			wrapper!.insertBefore(newNav, content);
+		}
+	}
+
+	private mergeWithDefault(defaults: any, overrides: any): any {
+		const result: any = {};
+
+		for (const key in defaults) {
+			const value = defaults[key];
+			let override = overrides?.[key];
+			if (override === 'true') override = true;
+			else if (override === 'false') override = false;
+			if (
+				typeof value === 'boolean' ||
+				(typeof value === 'object' && value !== null && 'customType' in value)
+			) {
+				// Use override directly for booleans or objects with customType (set value)
+				result[key] =
+					typeof override === 'boolean' || typeof override === 'number'
+						? typeof value === 'object'
+							? { ...value, value: override }
+							: override
+						: value;
+			} else if (typeof value === 'object' && value !== null) {
+				result[key] = this.mergeWithDefault(value, override);
+			} else {
+				result[key] = override !== undefined ? override : value;
+			}
+		}
+
+		return result;
+	}
+
+	private createInputField(
+		key: string,
+		label: string,
+		value: string = '',
+		data: any,
+		skipHeading: boolean = false,
+		isSmallHeading: boolean = false,
+	): HTMLDivElement {
+		const container = document.createElement('div');
+		container.id = `${key}container`;
+		container.classList.add('view-input-container');
+
+		// Add heading unless skipped
+		if (!skipHeading) {
+			const heading = this.createHeading(label);
+			if (isSmallHeading) {
+				heading.classList.add('view-setting-small-label');
+			}
+			container.appendChild(heading);
+		}
+
+		const isSignatureField = [
+			'signatureCert',
+			'signatureKey',
+			'signatureCa',
+		].includes(key);
+
+		const isSecretField = SECRET_VIEW_SETTING_FIELDS.includes(key);
+		const storedFlag = `${key}Stored`;
+		const hasStoredSecret = isSecretField && !!(data as any)[storedFlag];
+
+		// A stored secret is never sent down. Show a masked pattern so the field
+		// reads as "a value is saved"; the field stays empty, and leaving it blank
+		// keeps that value.
+		const placeholder = hasStoredSecret
+			? '********'
+			: _('Enter {0}').replace('{0}', label);
+
+		// Once the user edits a secret field, its value is authoritative: clear
+		// the keep flag so the typed value (empty to clear, text to replace) is
+		// what gets saved.
+		const markEdited = () => {
+			if (isSecretField) {
+				(data as any)[storedFlag] = false;
+			}
+		};
+
+		if (isSignatureField) {
+			const textarea = this.createTextArea(
+				key as string,
+				placeholder,
+				value,
+				(textareaElement) => {
+					(data as any)[key] = textareaElement.value;
+					markEdited();
+				},
+			);
+			container.appendChild(textarea);
+		} else {
+			const input = this.createTextInput(
+				key as string,
+				placeholder,
+				value,
+				(inputElement) => {
+					(data as any)[key] = inputElement.value;
+					markEdited();
+				},
+			);
+			if (isSecretField) {
+				input.type = 'password';
+			}
+			container.appendChild(input);
+		}
+
+		return container;
+	}
+
+	private createSettingsActions(
+		prefix: string,
+		settingsName: string,
+		filename: string,
+		getDefaultSettings: () => any,
+		getCurrentSettings: () => any,
+		uploadSettings: (settings: any) => Promise<void>,
+	): HTMLDivElement {
+		// In the dialog (left nav present) the modal's own Save/Cancel handles
+		// saving, so skip these redundant per-section actions.
+		if (window.showLeftNav) return document.createElement('div');
+
+		const actionsContainer = document.createElement('div');
+		actionsContainer.classList.add('xcu-editor-actions');
+
+		const resetButton = this.createButtonWithText(
+			`${prefix}-reset-button`,
+			_('Reset'),
+			_('Reset to default {0}').replace('{0}', settingsName),
+			['button--vue-secondary', `${prefix}-reset-icon`],
+			async (button) => {
+				const confirmed = window.confirm(
+					_('Are you sure you want to reset {0}?').replace('{0}', settingsName),
+				);
+				if (!confirmed) {
+					return;
+				}
+				button.disabled = true;
+				const defaultSettings = getDefaultSettings();
+				await uploadSettings(defaultSettings);
+				button.disabled = false;
+			},
+		);
+		actionsContainer.appendChild(resetButton);
+
+		const saveButton = this.createButtonWithText(
+			`${prefix}-save-button`,
+			_('Save'),
+			_('Save {0}').replace('{0}', settingsName),
+			['button-primary'],
+			async (button) => {
+				button.disabled = true;
+				const currentSettings = getCurrentSettings();
+				console.log(
+					`${settingsName} - Current settings being saved:`,
+					currentSettings,
+				);
+				await uploadSettings(currentSettings);
+				button.disabled = false;
+			},
+		);
+		actionsContainer.appendChild(saveButton);
+
+		return actionsContainer;
+	}
+
+	private getDefaultViewSettings(): ViewSettings {
+		return {
+			zoteroAPIKey: '',
+			signatureCert: '',
+			signatureKey: '',
+			signatureCa: '',
+			aiProviderURL: this.getDefaultAIProviderURL(),
+			aiProviderAPIKey: '',
+			aiProviderModel: '',
+			aiImageProviderAPIKey: '',
+			aiImageProviderURL: '',
+			aiImageModel: '',
+			aiImageSize: '',
+			aiRequestTimeout: '',
+			zoteroAPIKeyStored: false,
+			signatureKeyStored: false,
+			aiProviderAPIKeyStored: false,
+			aiImageProviderAPIKeyStored: false,
+		};
+	}
+
+	private normalizeBaseUrl(value: string): string {
+		if (!value) return '';
+		// The server appends "/v1/..." to this base URL, so reduce it to the bare
+		// origin. A value that already ends in "/v1" (users often paste one) would
+		// otherwise produce a doubled "/v1/v1/..." path. Trailing slashes go first,
+		// then a single trailing "/v1", then any slash left behind.
+		return value.replace(/\/+$/, '').replace(/\/v1$/i, '').replace(/\/+$/, '');
+	}
+
+	private getProviderById(id: string): AIProvider | undefined {
+		return AI_PROVIDERS.find((provider) => provider.id === id);
+	}
+
+	private getProviderByUrl(url: string): AIProvider | undefined {
+		const normalizedUrl = this.normalizeBaseUrl(url || '');
+		return AI_PROVIDERS.find(
+			(provider) =>
+				!provider.isCustom &&
+				this.normalizeBaseUrl(provider.baseUrl) === normalizedUrl,
+		);
+	}
+
+	private getProviderIdFromUrl(url: string): string {
+		const provider = this.getProviderByUrl(url);
+		return provider ? provider.id : 'custom';
+	}
+
+	private getSelectedProviderId(
+		data: ViewSettings,
+		root: ParentNode = document,
+	): string {
+		const providerSelect = root.querySelector(
+			'#aiProvider',
+		) as HTMLSelectElement | null;
+		if (providerSelect?.value) {
+			return providerSelect.value;
+		}
+		return this.getProviderIdFromUrl(data.aiProviderURL);
+	}
+
+	private isCustomProviderSelected(
+		root: ParentNode,
+		data: ViewSettings,
+	): boolean {
+		return this.getSelectedProviderId(data, root) === 'custom';
+	}
+
+	private getDefaultAIProviderURL(): string {
+		const provider = this.getProviderById('openai');
+		return provider ? provider.baseUrl : '';
+	}
+
+	private getConfigType(): string {
+		return this.isAdmin() ? 'systemconfig' : 'userconfig';
+	}
+
+	private isAdmin(): boolean {
+		return window.iframeType === 'admin';
+	}
+
+	static showErrorModal(message: string, onClose?: () => void): void {
+		const modal = document.createElement('div');
+		modal.className = 'modal';
+
+		const modalContent = document.createElement('div');
+		modalContent.className = 'modal-content';
+
+		const header = document.createElement('h2');
+		header.textContent = _('Error');
+		header.style.textAlign = 'center';
+		modalContent.appendChild(header);
+
+		const messageEl = document.createElement('p');
+		messageEl.textContent = message;
+		modalContent.appendChild(messageEl);
+
+		const buttonContainer = document.createElement('div');
+		buttonContainer.className = 'modal-button-container';
+
+		const okButton = document.createElement('button');
+		okButton.textContent = _('OK');
+		okButton.classList.add('button', 'button--vue-secondary');
+		okButton.addEventListener('click', () => {
+			document.body.removeChild(modal);
+			onClose?.();
+		});
+
+		buttonContainer.appendChild(okButton);
+		modalContent.appendChild(buttonContainer);
+
+		modal.appendChild(modalContent);
+		document.body.appendChild(modal);
+	}
+
+	private settingConfigBasePath(): string {
+		return '/settings/' + this.getConfigType();
+	}
+
+	private getFilename(uri: string, removeExtension = true): string {
+		const url = new URL(uri, window.location.origin);
+		let filename = url.searchParams.get('file_name');
+		if (!filename) {
+			// Remove query parameters from url
+			uri = uri.split('?')[0];
+			filename = uri.substring(uri.lastIndexOf('/') + 1);
+		}
+
+		if (removeExtension) {
+			filename = filename.replace(/\.[^.]+$/, '');
+		}
+		return filename;
+	}
+
+	private toggleGridOptionsVisibility(checkbox: HTMLElement): void {
+		const gridFieldset = checkbox.closest('.xcu-settings-fieldset');
+		const childFieldsets = gridFieldset?.querySelectorAll(
+			'.grid-options-fieldset',
+		) as NodeListOf<HTMLElement>;
+		childFieldsets?.forEach((fieldset) => {
+			if (checkbox.classList.contains('checkbox-radio-switch--checked')) {
+				fieldset.style.display = 'none';
+			} else {
+				fieldset.style.display = 'block';
+			}
+		});
+	}
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+	const adminContainer = document.getElementById('allConfigSection');
+	if (adminContainer) {
+		initTranslationStr();
+		(window as any).settingIframe = new SettingIframe();
+		(window as any).settingIframe.init();
+		const postHeight = () => {
+			window.parent.postMessage(
+				JSON.stringify({
+					MessageId: 'Iframe_Height',
+					SendTime: Date.now(),
+					Values: {
+						ContentHeight: document.documentElement.offsetHeight + 'px',
+					},
+				}),
+				getIntegratorOrigin(),
+			);
+		};
+
+		let timeout: any;
+		const debouncePostHeight = () => {
+			clearTimeout(timeout);
+			timeout = setTimeout(postHeight, 100);
+		};
+
+		const mutationObserver = new MutationObserver(debouncePostHeight);
+		mutationObserver.observe(document.body, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			characterData: true,
+		});
+
+		// init() builds the settings DOM before the observer is attached, so a
+		// page that never mutates afterwards would otherwise never send its
+		// first height and the parent would keep the iframe at its CSS default
+		// height (short frame with an inner scrollbar). Post one height now,
+		// and again once fonts/images have settled the final layout.
+		postHeight();
+		window.addEventListener('load', postHeight);
+	}
+});
+
+(window as any)._ = _;
+(window as any).onload = onLoaded;

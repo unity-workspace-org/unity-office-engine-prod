@@ -1,0 +1,100 @@
+# Woodpecker CI — Office Engine source build (pre-production/Unity)
+#
+# Builds the full LibreOffice + coolwsd image from this repository and updates
+# the Unity pre-production chart (unity-office-chart-prod/values-prod.yaml).
+# ArgoCD watches that chart and auto-syncs the unity-office application, so the
+# pipeline only has to push the new image tag. It never touches DRIC production
+# (the Docker/compose stack).
+#
+# This branch is pinned to the 26.04.3.2.1 build commit
+# cc5614c67e8de6450d98a0e125814305df650b64. The resulting shell hash stays
+# cc5614c67e, matching the stable web image used by pre-production.
+#
+# Required agent:
+#   - native Linux x86_64
+#   - Docker socket mounted into the step
+#   - 16+ vCPU, 32–64 GB RAM, 100 GB+ free disk
+#   - agent label: office-engine-builder=true
+#   - Woodpecker pipeline timeout raised above the default (an engine build
+#     takes hours on the first run)
+#
+# The agent must be a trusted repository runner because the build step mounts
+# /var/run/docker.sock. Do not point this at a production Kubernetes node.
+
+when:
+  - event: [push, manual]
+    branch: main
+
+labels:
+  office-engine-builder: "true"
+
+steps:
+  - name: secret-scan
+    image: zricethezav/gitleaks:v8.30.1
+    commands:
+      - gitleaks detect --verbose
+
+  - name: quality-gates
+    image: alpine:3.20.3
+    commands:
+      - apk add --no-cache bash nodejs
+      - bash -n dric/build.sh
+      - bash -n dric/verify.sh
+      - node --check dric/branding/branding.js
+
+  - name: build-and-push
+    image: ubuntu:24.04
+    depends_on:
+      - secret-scan
+      - quality-gates
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - office_engine_ccache:/ccache
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+      PRODUCT_NAME: Office Engine
+      DISTRO: CPLinux-LOKit-Dev
+      IMAGE_REPO: ghcr.io/unity-workspace-org/uoffice-engine
+      PUSH_IMAGE: "1"
+      CCACHE_DIR: /ccache
+      GHCR_USERNAME:
+        from_secret: ghcr_username
+      GHCR_PASSWORD:
+        from_secret: ghcr_password
+    commands:
+      # LibreOffice build dependencies. Ubuntu 24.04 keeps deb-src in the
+      # deb822 sources file; enable it so apt build-dep can resolve them.
+      - "sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources"
+      - apt-get update
+      - apt-get build-dep -y libreoffice
+      - apt-get install -y --no-install-recommends git make gcc g++ autoconf automake libtool pkg-config python3 python3-polib python3-lxml libcap-dev libcap2-bin libpam-dev libssl-dev libzstd-dev libpng-dev libgif-dev libcppunit-dev docker.io ccache meson ninja-build nasm libarchive-tools curl wget xz-utils
+      - curl -fsSL https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz -o /tmp/node.tar.xz
+      - tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
+      - node --version
+      - npm install -g sass
+      - echo "$GHCR_PASSWORD" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+      - export IMAGE_TAG="${CI_COMMIT_SHA:0:8}"
+      - export JOBS="$(nproc)"
+      - ./dric/build.sh
+      - ./dric/verify.sh
+
+  - name: update-preprod
+    image: alpine/git:v2.54.1
+    depends_on:
+      - build-and-push
+    environment:
+      GITHUB_USER:
+        from_secret: ghcr_username
+      GITHUB_TOKEN:
+        from_secret: ghcr_password
+    commands:
+      - git config --global user.name "Woodpecker CI"
+      - git config --global user.email "ci@unity-workspace.com"
+      - 'git clone https://$GITHUB_USER:$GITHUB_TOKEN@github.com/unity-workspace-org/unity-office-chart-prod.git helm-repo'
+      - cd helm-repo
+      - 'sed -i "/^uoffice:/,/^[a-z]/ s#repository: .*#repository: ghcr.io/unity-workspace-org/uoffice-engine#" values-prod.yaml'
+      - 'sed -i "/^uoffice:/,/^[a-z]/ s/tag: .*/tag: \"${CI_COMMIT_SHA:0:8}\"/" values-prod.yaml'
+      - git add values-prod.yaml
+      - git diff --cached --check
+      - 'git commit -m "chore(ci): bump uoffice Unity preprod tag to ${CI_COMMIT_SHA:0:8} [skip ci]" || echo "No changes to commit"'
+      - git push origin main

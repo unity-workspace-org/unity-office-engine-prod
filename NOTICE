@@ -1,0 +1,14 @@
+Unity Office Engine
+Copyright 2026 Unity Office
+
+This product includes software developed by the Collabora Online project and
+the LibreOffice project. Upstream copyright, license, and attribution notices
+are retained in the source files and the COPYING files.
+
+The project is primarily licensed under the Mozilla Public License 2.0. Some
+components are under other open-source licenses; see COPYING, browser/LICENSE,
+and engine/COPYING*.
+
+Collabora, Collabora Online, Collabora Office, and LibreOffice are trademarks of
+their respective owners. Unity Office is not affiliated with, sponsored by, or
+endorsed by Collabora. Do not use upstream logos or marks in Unity builds.

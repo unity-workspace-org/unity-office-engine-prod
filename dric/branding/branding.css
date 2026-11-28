@@ -1,0 +1,1224 @@
+/* Unity Office Custom Branding CSS */
+
+#document-header > a#document-logo,
+.document-logo,
+.calc-icon-img,
+.writer-icon-img,
+.impress-icon-img,
+.draw-icon-img {
+    --doc-icon-url: url('images/unity-icon.svg') !important;
+    background-image: url('images/unity-icon.svg') !important;
+    background-size: 28px 28px !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+}
+
+/* ==========================================================================
+   UNITY OFFICE MODERN & CLEAN UI THEME OVERRIDES
+   Harmonizes ribbon, tabs, toolbar, controls & contrast in Light and Dark modes
+   Modal dialogs are now handled via modern Tailwind CSS in Next.js parent app.
+   ========================================================================== */
+
+/* Modern font stack */
+body, button, input, select, textarea, .notebookbar, .ui-tab, .unolabel {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+}
+
+/* 1. LIGHT MODE: Clean, Crisp White Header & Ribbon */
+html:not([data-theme='dark']) #toolbar-wrapper.hasnotebookbar,
+html:not([data-theme='dark']) #toolbar-up,
+html:not([data-theme='dark']) .notebookbar-scroll-wrapper,
+html:not([data-theme='dark']) .hasnotebookbar > #toolbar-row,
+html:not([data-theme='dark']) #NotebookBar {
+    background-color: #ffffff !important;
+    border-bottom: 1px solid #e4e4e7 !important;
+}
+
+/* Keep #document-titlebar in layout as 0-width anchor for notebookbar tabs insertion */
+#document-titlebar {
+    display: inline-block !important;
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    max-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+    border: none !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+#document-header,
+.document-title,
+#document-name-input,
+label[for='document-name-input'],
+.loading-bar-container,
+#document-name-input-progress-bar {
+    display: none !important;
+    visibility: hidden !important;
+    width: 0 !important;
+    height: 0 !important;
+    overflow: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* Push sidebar toggle and Editing mode dropdown to the far right (space-between) */
+.main-nav.hasnotebookbar {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    width: 100% !important;
+}
+
+.notebookbar-options-section {
+    margin-left: auto !important;
+    padding-right: 8px !important;
+}
+
+/* Light mode tabs */
+html:not([data-theme='dark']) button.ui-tab.notebookbar {
+    color: #52525b !important;
+    font-weight: 500 !important;
+    border: none !important;
+    background: transparent !important;
+    border-radius: 6px !important;
+    padding: 2px 12px !important;
+    transition: all 0.12s ease !important;
+}
+
+html:not([data-theme='dark']) button.ui-tab.notebookbar:hover {
+    color: #09090b !important;
+    background-color: #f4f4f5 !important;
+}
+
+html:not([data-theme='dark']) button.ui-tab.selected.notebookbar {
+    color: #2563eb !important;
+    font-weight: 600 !important;
+    background-color: transparent !important;
+    box-shadow: inset 0 -2px 0 0 #2563eb !important;
+}
+
+/* Light mode tool buttons */
+html:not([data-theme='dark']) .unotoolbutton.notebookbar .unobutton {
+    border-radius: 6px !important;
+    transition: all 0.12s ease !important;
+}
+
+html:not([data-theme='dark']) .unotoolbutton.notebookbar .unobutton:hover,
+html:not([data-theme='dark']) .unotoolbutton.notebookbar.inline:hover {
+    background-color: #f4f4f5 !important;
+}
+
+html:not([data-theme='dark']) .unotoolbutton.notebookbar.selected .unobutton,
+html:not([data-theme='dark']) .unotoolbutton.notebookbar.checked .unobutton {
+    background-color: #eff6ff !important;
+    box-shadow: 0 0 0 1px #bfdbfe !important;
+}
+
+html:not([data-theme='dark']) .unotoolbutton.notebookbar .unolabel,
+html:not([data-theme='dark']) label.notebookbar,
+html:not([data-theme='dark']) span.notebookbar.static-label {
+    color: #3f3f46 !important;
+}
+
+/* Light mode comboboxes & inputs */
+html:not([data-theme='dark']) .notebookbar.ui-combobox,
+html:not([data-theme='dark']) .notebookbar.ui-listbox,
+html:not([data-theme='dark']) .notebookbar.ui-listbox-container {
+    background-color: #ffffff !important;
+    color: #18181b !important;
+    border: 1px solid #d4d4d8 !important;
+    border-radius: 6px !important;
+}
+
+/* Light mode formula bar & status bar */
+html:not([data-theme='dark']) #formulabar,
+html:not([data-theme='dark']) #status-bar,
+html:not([data-theme='dark']) .spreadsheet-tabs-container {
+    background-color: #f8fafc !important;
+    border-color: #e2e8f0 !important;
+    color: #475569 !important;
+}
+
+/* 2. DARK MODE: Sleek Zinc Dark Ribbon (Matched with #18181b) */
+[data-theme='dark'] #toolbar-wrapper.hasnotebookbar,
+[data-theme='dark'] #toolbar-up,
+[data-theme='dark'] .notebookbar-scroll-wrapper,
+[data-theme='dark'] .hasnotebookbar > #toolbar-row,
+[data-theme='dark'] #NotebookBar {
+    background-color: #18181b !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme='dark'] #document-header,
+[data-theme='dark'] #document-titlebar {
+    display: none !important;
+}
+
+/* Dark mode tabs */
+[data-theme='dark'] button.ui-tab.notebookbar {
+    color: #a1a1aa !important;
+    font-weight: 500 !important;
+    border: none !important;
+    background: transparent !important;
+    border-radius: 6px !important;
+    padding: 2px 12px !important;
+    transition: all 0.12s ease !important;
+}
+
+[data-theme='dark'] button.ui-tab.notebookbar:hover {
+    color: #ffffff !important;
+    background-color: rgba(255, 255, 255, 0.06) !important;
+}
+
+[data-theme='dark'] button.ui-tab.selected.notebookbar {
+    color: #60a5fa !important;
+    font-weight: 600 !important;
+    background-color: transparent !important;
+    box-shadow: inset 0 -2px 0 0 #3b82f6 !important;
+}
+
+/* Dark mode tool buttons */
+[data-theme='dark'] .unotoolbutton.notebookbar .unobutton {
+    border-radius: 6px !important;
+    transition: all 0.12s ease !important;
+}
+
+[data-theme='dark'] .unotoolbutton.notebookbar .unobutton:hover,
+[data-theme='dark'] .unotoolbutton.notebookbar.inline:hover {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme='dark'] .unotoolbutton.notebookbar.selected .unobutton,
+[data-theme='dark'] .unotoolbutton.notebookbar.checked .unobutton {
+    background-color: rgba(59, 130, 246, 0.2) !important;
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.4) !important;
+}
+
+[data-theme='dark'] .unotoolbutton.notebookbar .unolabel,
+[data-theme='dark'] label.notebookbar,
+[data-theme='dark'] span.notebookbar.static-label {
+    color: #e4e4e7 !important;
+}
+
+/* Dark mode comboboxes & inputs */
+[data-theme='dark'] .notebookbar.ui-combobox,
+[data-theme='dark'] .notebookbar.ui-listbox,
+[data-theme='dark'] .notebookbar.ui-listbox-container {
+    background-color: #27272a !important;
+    color: #f4f4f5 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 6px !important;
+}
+
+/* Dark mode formula bar & status bar */
+[data-theme='dark'] #formulabar,
+[data-theme='dark'] #status-bar,
+[data-theme='dark'] .spreadsheet-tabs-container {
+    background-color: #18181b !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
+    color: #a1a1aa !important;
+}
+
+/* Dark mode sidebar */
+[data-theme='dark'] #sidebar-dock-wrapper,
+[data-theme='dark'] .sidebar-panel {
+    background-color: #1c1c20 !important;
+    border-left-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Separators */
+[data-theme='dark'] .notebookbar.ui-separator.vertical {
+    border-left: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+html:not([data-theme='dark']) .notebookbar.ui-separator.vertical {
+    border-left: 1px solid #e4e4e7 !important;
+}
+
+/* --- Dark Mode Icon Contrast Enhancements --- */
+[data-theme='dark'] .unotoolbutton.notebookbar.disabled .unobutton img,
+[data-theme='dark'] .unotoolbutton.notebookbar.disabled img,
+[data-theme='dark'] .unotoolbutton.disabled img {
+    opacity: 0.3 !important;
+}
+
+/* Dark mode inputs in sidebar & dialogs */
+[data-theme='dark'] .sidebar-panel .ui-combobox,
+[data-theme='dark'] .sidebar-panel .ui-listbox,
+[data-theme='dark'] .sidebar-panel .ui-spinfield,
+[data-theme='dark'] .sidebar-panel .ui-edit,
+[data-theme='dark'] .sidebar-panel input {
+    background-color: #27272a !important;
+    color: #f4f4f5 !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 6px !important;
+}
+
+/* Submenus must never enter the parent menu's flow. jQuery-contextMenu leaves
+   them with `position: static` after its measuring pass, which turns a hovered
+   submenu into block rows inside its parent item: the parent menu grows and
+   keeps blank gaps after the pointer leaves the submenu. Anchor the submenu to
+   its parent item and place it to the right so it cannot overlap the parent. */
+.context-menu-item.context-menu-submenu {
+    position: relative;
+}
+
+/* Some Collabora menus are plain <ul> lists without a global list reset. The
+   disc markers then appear in the left icon column and push the labels right.
+   Remove them from every menu variant (jQuery context menu, native ui-menu and
+   jsdialog context menus). */
+.context-menu-list,
+.context-menu-list *,
+.ui-menu,
+.ui-menu *,
+#jsd-context-menu-entries,
+#jsd-context-menu-entries * {
+    list-style: none !important;
+    list-style-type: none !important;
+}
+
+.context-menu-list li::marker,
+.ui-menu li::marker,
+#jsd-context-menu-entries li::marker {
+    content: '' !important;
+    color: transparent !important;
+    font-size: 0 !important;
+}
+
+.context-menu-list {
+    margin: 0 !important;
+    box-sizing: border-box;
+}
+
+.context-menu-item {
+    position: relative;
+    box-sizing: border-box;
+}
+
+.context-menu-item > .context-menu-list,
+.context-menu-list .context-menu-list {
+    position: absolute !important;
+    z-index: 1000 !important;
+    margin: 0 !important;
+}
+
+/* The click-catching layer is normally a faint black full-screen overlay. On
+   the dark canvas it looks like the whole screen flashes when a menu opens. */
+#context-menu-layer {
+    background: transparent !important;
+    opacity: 0 !important;
+}
+
+/* Dark mode dropdown menus and popups */
+[data-theme='dark'] .menu-container,
+[data-theme='dark'] .context-menu-list,
+[data-theme='dark'] .ui-menu,
+[data-theme='dark'] .jsdialog.ui-menu,
+[data-theme='dark'] .jsdialog-window {
+    background-color: #242428 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+    color: #f4f4f5 !important;
+    border-radius: 8px !important;
+}
+
+[data-theme='dark'] .ui-menu-item:hover,
+[data-theme='dark'] .context-menu-item.context-menu-hover {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+    color: #ffffff !important;
+}
+
+/* Light mode dropdown menus and popups. Collabora's bundle ships a dark
+   context menu by default; without these overrides it stays black in light mode
+   and the document text shows through the translucent surface. */
+html:not([data-theme='dark']) .menu-container,
+html:not([data-theme='dark']) .context-menu-list,
+html:not([data-theme='dark']) .ui-menu,
+html:not([data-theme='dark']) .jsdialog.ui-menu,
+html:not([data-theme='dark']) .jsdialog-window,
+html:not([data-theme='dark']) #jsd-context-menu-entries {
+    background-color: #ffffff !important;
+    border: 1px solid #e4e4e7 !important;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.14) !important;
+    color: #18181b !important;
+    border-radius: 8px !important;
+}
+
+html:not([data-theme='dark']) .context-menu-list,
+html:not([data-theme='dark']) .context-menu-list *,
+html:not([data-theme='dark']) .ui-menu,
+html:not([data-theme='dark']) .ui-menu *,
+html:not([data-theme='dark']) #jsd-context-menu-entries,
+html:not([data-theme='dark']) #jsd-context-menu-entries * {
+    color: #18181b !important;
+}
+
+html:not([data-theme='dark']) .ui-menu-item:hover,
+html:not([data-theme='dark']) .context-menu-item.context-menu-hover {
+    background-color: #f4f4f5 !important;
+    color: #111827 !important;
+}
+
+html:not([data-theme='dark']) .context-menu-item.disabled,
+html:not([data-theme='dark']) .context-menu-item.disabled *,
+html:not([data-theme='dark']) .ui-menu-item.disabled,
+html:not([data-theme='dark']) .ui-menu-item.disabled * {
+    color: #9ca3af !important;
+    opacity: 1 !important;
+}
+
+/* Keep a submenu out of the parent flow and above it. Do not force
+   left/top here: Collabora's collision handling flips a submenu upward near
+   the bottom edge, and !important coordinates were overriding that flip. */
+.context-menu-list .context-menu-list,
+#jsd-context-menu-entries .context-menu-list {
+    background-color: var(--color-main-background, #ffffff) !important;
+    position: absolute !important;
+    z-index: 1001 !important;
+    margin: 0 !important;
+}
+
+/* Submenu display/visibility is owned by jQuery-contextMenu. Forcing
+   visibility:hidden here made Anchor/Arrange and other submenus look dead:
+   they are opened by click as well as hover, and a parent can lose :hover
+   while the pointer is over the submenu. */
+
+/* The overlay JS positions the root menu after the plugin's measuring pass.
+   Keep it hidden until then so it cannot flash in the bottom-left corner. */
+.context-menu-list.context-menu-root:not([data-unity-positioned]) {
+    visibility: hidden !important;
+}
+
+.context-menu-list.context-menu-root[data-unity-positioned] {
+    visibility: visible !important;
+}
+
+/* Do not put the context menu in a scroll container: the absolutely
+   positioned submenus (Anchor, Arrange, …) would be clipped by it. */
+.context-menu-list {
+    overflow: visible !important;
+}
+
+/* ==========================================================================
+   3. COLLABORATIVE AUTHOR IDENTITY & LIVE CURSOR COLORING
+   ========================================================================== */
+
+:root {
+    --unity-user-color: #06b6d4;
+    --color-cursor-blink-background: var(--unity-user-color) !important;
+    --color-cursor-blink-color: var(--unity-user-color) !important;
+}
+
+/* Crisp, clean text cursor caret with authentic blink animation */
+@keyframes cool-real-cursor-blink {
+    0%, 49.9% {
+        opacity: 1;
+        visibility: visible;
+    }
+    50%, 100% {
+        opacity: 0;
+        visibility: hidden;
+    }
+}
+
+.leaflet-cursor {
+    background-color: var(--unity-user-color) !important;
+    border-left: 2px solid var(--unity-user-color) !important;
+    border-right: none !important;
+    border-top: none !important;
+    border-bottom: none !important;
+    box-sizing: border-box !important;
+    width: 2px !important;
+    min-width: 2px !important;
+    max-width: 2px !important;
+    box-shadow: none !important;
+    -webkit-box-shadow: none !important;
+    outline: none !important;
+    filter: none !important;
+    border-radius: 1px !important;
+    caret-color: var(--unity-user-color) !important;
+}
+
+/* Authentic text cursor blinking */
+.leaflet-cursor.blinking-cursor,
+.blinking-cursor,
+div.leaflet-cursor-container > .leaflet-cursor {
+    animation: cool-real-cursor-blink 1.05s steps(1) infinite !important;
+}
+
+/* While typing or moving, Collabora adds .blinking-suspended: keep cursor steadily visible */
+.leaflet-cursor.blinking-suspended,
+.blinking-cursor.blinking-suspended {
+    animation: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+}
+
+/* Hidden cursor state */
+.leaflet-cursor.blinking-cursor-hidden,
+.blinking-cursor-hidden {
+    animation: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    display: none !important;
+}
+
+/* Local user's own cursor MUST NEVER display a name tag (user requested: ourself no need) */
+.leaflet-cursor-container:not(.leaflet-view-cursor):not(.leaflet-view-cursor-container) > .leaflet-cursor-header,
+.leaflet-cursor-container:not([data-view-id]) > .leaflet-cursor-header,
+div.leaflet-cursor-container:not(.leaflet-view-cursor) > .leaflet-cursor-header {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* Remote collaborators: Show presence pill with collaborator's name and color */
+.leaflet-view-cursor > .leaflet-cursor-header,
+.leaflet-view-cursor-container > .leaflet-cursor-header,
+.leaflet-cursor-container.leaflet-view-cursor > .leaflet-cursor-header {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    background-color: inherit !important;
+    color: #ffffff !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+    font-size: 10.5px !important;
+    font-weight: 500 !important;
+    line-height: 14px !important;
+    height: 16px !important;
+    box-sizing: border-box !important;
+    padding: 1px 6px !important;
+    border-radius: 3px 3px 3px 0 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25) !important;
+    white-space: nowrap !important;
+    position: absolute !important;
+    left: 0 !important;
+    top: -18px !important;
+    z-index: 10001 !important;
+    letter-spacing: 0.01em !important;
+    transition: opacity 0.2s ease !important;
+}
+
+/* Remove any detached pseudo-element triangle */
+.leaflet-cursor-header::before,
+.leaflet-cursor-header::after {
+    display: none !important;
+    content: none !important;
+    border: none !important;
+}
+
+/* Keep remote collaborator headers visible on hover */
+div.leaflet-cursor-container.leaflet-view-cursor:hover > .leaflet-cursor-header,
+div.leaflet-view-cursor-container:hover > .leaflet-cursor-header {
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+
+/* Suppress Collabora feedback prompt & dialogs */
+#iframe-feedback,
+.iframe-dialog-feedback,
+[id*="iframe-feedback"],
+.snackbar:has([id*="feedback"]),
+.snackbar:has(.ui-dialog-content:empty) {
+    display: none !important;
+}
+
+/* ==========================================================================
+   DIRECT EDITOR MODE (top-level Collabora, no iframe)
+   The React shell used to provide the header/title. In direct mode we keep
+   Collabora's own header and add a Unity back button instead.
+   ========================================================================== */
+html.unity-direct-editor #document-header {
+    display: flex !important;
+    visibility: visible !important;
+    width: auto !important;
+    height: auto !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    overflow: visible !important;
+    align-items: center !important;
+    gap: 6px !important;
+}
+
+html.unity-direct-editor .document-title,
+html.unity-direct-editor #document-name-input,
+html.unity-direct-editor label[for='document-name-input'] {
+    display: inline-flex !important;
+    visibility: visible !important;
+    width: auto !important;
+    height: auto !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    overflow: visible !important;
+}
+
+
+
+
+
+
+/* ==========================================================================
+   RECENT FONTS SECTION
+   The native font dropdown is a one-column CSS grid. These headers are
+   inserted by branding.js above the recent entries and above the full list.
+   They span the grid, are skipped by keyboard navigation, and disappear while
+   the user is filtering the list.
+   ========================================================================== */
+.unity-font-picker-header {
+    grid-column: 1 / -1;
+    padding: 8px 12px 4px;
+    color: var(--color-text-secondary, #6b7280);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.unity-font-picker-all {
+    padding-top: 8px;
+}
+
+[data-theme='dark'] .unity-font-picker-header {
+    color: var(--color-text-secondary, #9ca3af);
+}
+
+.unity-font-picker-searching .unity-font-picker-header {
+    display: none !important;
+}
+
+/* ==========================================================================
+   FONT PICKER — MICROSOFT/WORD-STYLE POLISH
+   Scoped to the font-name dropdown only so other comboboxes and the
+   notebookbar are unaffected.
+   ========================================================================== */
+.modalpopup[id^='fontnamecombobox-dropdown'] {
+    min-width: 300px !important;
+    max-width: min(360px, calc(100vw - 24px)) !important;
+    border: 1px solid #d1d1d1 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08) !important;
+    overflow: auto !important;
+}
+
+#fontnamecombobox-entries {
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: #c8c8c8 transparent;
+}
+
+#fontnamecombobox-entries::-webkit-scrollbar {
+    width: 10px;
+}
+
+#fontnamecombobox-entries::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+#fontnamecombobox-entries::-webkit-scrollbar-thumb {
+    background: #c8c8c8;
+    border: 3px solid transparent;
+    border-radius: 6px;
+    background-clip: content-box;
+}
+
+#fontnamecombobox-entries .ui-combobox-search-container {
+    padding: 8px 10px 10px !important;
+    background-color: #ffffff !important;
+    border-bottom: 1px solid #ededed !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-search-input {
+    height: 30px !important;
+    max-height: 30px !important;
+    line-height: 28px !important;
+    padding-inline-start: 30px !important;
+    padding-inline-end: 8px !important;
+    border: 1px solid #cfcfcf !important;
+    border-radius: 4px !important;
+    background-color: #f7f7f7 !important;
+    color: #202020 !important;
+    font-size: 13px !important;
+    outline: none !important;
+    outline-offset: 0 !important;
+    box-shadow: none !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-search-input:hover {
+    border-color: #c3c3c3 !important;
+    background-color: #f7f7f7 !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-search-input:focus,
+#fontnamecombobox-entries .ui-combobox-search-input:focus-visible {
+    border-color: #b8c4d4 !important;
+    background-color: #ffffff !important;
+    outline: none !important;
+    outline-offset: 0 !important;
+    box-shadow: none !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-search-input::placeholder {
+    color: #6b6b6b !important;
+    opacity: 1 !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-entry {
+    width: 100% !important;
+    min-height: 34px;
+    padding: 0 14px;
+    box-sizing: border-box;
+    cursor: default;
+}
+
+#fontnamecombobox-entries .ui-combobox-entry > span {
+    padding: 8px 0 !important;
+    border: 0 !important;
+    color: #202020 !important;
+    font-size: 13px !important;
+    line-height: 18px !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-entry:hover {
+    background-color: #f2f2f2 !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-entry.selected:not(:hover) {
+    background-color: #c8c8c8 !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-entry.selected:not(:hover) > span {
+    background-color: transparent !important;
+    color: #1f1f1f !important;
+}
+
+#fontnamecombobox-entries .unity-font-picker-header {
+    padding: 10px 14px 6px !important;
+    color: #4a6785 !important;
+    font-size: 13px !important;
+    line-height: 18px !important;
+    font-weight: 500 !important;
+}
+
+#fontnamecombobox-entries .jsdialog.ui-separator.horizontal {
+    margin: 4px 0 !important;
+    background-color: #e5e5e5 !important;
+}
+
+[data-theme='dark'] .modalpopup[id^='fontnamecombobox-dropdown'] {
+    border-color: #4a4a4a !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3) !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries {
+    scrollbar-color: #666666 transparent;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries::-webkit-scrollbar-thumb {
+    background: #666666;
+    border: 3px solid transparent;
+    background-clip: content-box;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-search-container {
+    background-color: #2b2b2b !important;
+    border-bottom-color: #3d3d3d !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-search-input {
+    border-color: #555555 !important;
+    background-color: #333333 !important;
+    color: #f3f3f3 !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-search-input:hover {
+    border-color: #666666 !important;
+    background-color: #333333 !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-search-input:focus,
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-search-input:focus-visible {
+    border-color: #6e7f8f !important;
+    background-color: #383838 !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-search-input::placeholder {
+    color: #a8a8a8 !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-entry > span {
+    color: #f0f0f0 !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-entry:hover {
+    background-color: #3a3a3a !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-entry.selected:not(:hover) {
+    background-color: #555555 !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .ui-combobox-entry.selected:not(:hover) > span {
+    color: #ffffff !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .unity-font-picker-header {
+    color: #9bb3cc !important;
+}
+
+[data-theme='dark'] #fontnamecombobox-entries .jsdialog.ui-separator.horizontal {
+    background-color: #444444 !important;
+}
+
+/* Keep the section headers and font rows on the same left/right gutter. */
+#fontnamecombobox-entries .ui-combobox-entry,
+#fontnamecombobox-entries .unity-font-picker-header {
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+}
+
+#fontnamecombobox-entries .ui-combobox-entry {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+}
+
+/* ==========================================================================
+   THEME-SAFE QR INSERT DIALOG
+   ========================================================================== */
+.unity-qr-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.35);
+    font-family: var(--cool-font, system-ui, sans-serif);
+}
+
+.unity-qr-dialog-card {
+    width: min(420px, calc(100vw - 32px));
+    padding: 18px;
+    border: 0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #202020;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.30);
+    box-sizing: border-box;
+}
+
+.unity-qr-dialog-title {
+    margin-bottom: 14px;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.unity-qr-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: #5f6368;
+}
+
+.unity-qr-field textarea,
+.unity-qr-field select,
+.unity-qr-field input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 9px;
+    border: 1px solid #cfcfcf;
+    border-radius: 4px;
+    background: #ffffff;
+    color: #202020;
+    font: inherit;
+    font-size: 13px;
+}
+
+.unity-qr-field textarea {
+    resize: vertical;
+    min-height: 64px;
+}
+
+.unity-qr-row {
+    display: flex;
+    gap: 12px;
+}
+
+.unity-qr-row .unity-qr-field {
+    flex: 1;
+}
+
+.unity-qr-row .unity-qr-margin {
+    flex: 0 0 90px;
+}
+
+.unity-qr-error {
+    min-height: 18px;
+    margin: 2px 0 8px;
+    color: #b3261e;
+    font-size: 12px;
+}
+
+.unity-qr-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.unity-qr-actions button {
+    min-width: 78px;
+    padding: 7px 14px;
+    border: 0;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.unity-qr-cancel {
+    background: #ededed;
+    color: #202020;
+}
+
+.unity-qr-insert {
+    background: #0b57d0;
+    color: #ffffff;
+}
+
+.unity-qr-actions button:hover {
+    filter: brightness(0.95);
+}
+
+[data-theme='dark'] .unity-qr-dialog {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+[data-theme='dark'] .unity-qr-dialog-card {
+    background: #2b2b2b;
+    color: #f1f1f1;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.60);
+}
+
+[data-theme='dark'] .unity-qr-field {
+    color: #b8b8b8;
+}
+
+[data-theme='dark'] .unity-qr-field textarea,
+[data-theme='dark'] .unity-qr-field select,
+[data-theme='dark'] .unity-qr-field input {
+    border-color: #555555;
+    background: #333333;
+    color: #f1f1f1;
+}
+
+[data-theme='dark'] .unity-qr-cancel {
+    background: #444444;
+    color: #f1f1f1;
+}
+
+[data-theme='dark'] .unity-qr-error {
+    color: #ff8a80;
+}
+
+/* ==========================================================================
+   DARK DOCUMENT BORDER VISIBILITY
+   LibreOffice's dark document background leaves 1px table, cell and shape
+   borders as black lines, so they disappear. The SVG filter in the editor
+   shell lifts only long, isolated 1px horizontal/vertical dark lines to a
+   light grey. Thick dark areas (photos, QR modules) are deliberately left
+   untouched, and light mode is unaffected.
+   ========================================================================== */
+@media screen {
+    [data-bg-theme='dark'] #document-canvas,
+    [data-bg-theme='dark'] .leaflet-canvas-container > canvas {
+        filter: url(#unity-dark-border-lift) !important;
+    }
+}
+
+/* ==========================================================================
+   CONTEXT MENU SPACING
+   Keep every row and separator the same visual depth. jQuery-contextMenu uses
+   different intrinsic heights for icon/text rows, which makes the menu look
+   uneven when only some items carry icons.
+   ========================================================================== */
+.context-menu-list {
+    padding: 4px 0 !important;
+    box-sizing: border-box !important;
+}
+
+.context-menu-list .context-menu-item {
+    min-height: 26px !important;
+    box-sizing: border-box !important;
+}
+
+.context-menu-list .context-menu-item > span {
+    line-height: 18px !important;
+}
+
+.context-menu-list .context-menu-separator {
+    min-height: 1px !important;
+    margin: 2px 0 !important;
+    padding: 0 !important;
+}
+
+.context-menu-list .context-menu-icon {
+    width: 20px !important;
+    height: 20px !important;
+    background-size: 16px 16px !important;
+    background-position: center !important;
+}
+
+/* Submenus are created as ordinary block lists by the menu plugin. Hide them
+   until the hover-chain manager activates one. */
+.context-menu-list:not(.context-menu-root) {
+    display: none !important;
+}
+
+/* Every submenu must have its own opaque surface. A transparent submenu lets
+   the previous menu layer show through and produces overlapping labels. */
+html:not([data-theme='dark']) .context-menu-list:not(.context-menu-root),
+html:not([data-theme='dark']) .ui-menu .ui-menu,
+html:not([data-theme='dark']) #jsd-context-menu-entries .ui-menu {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    border: 1px solid #d4d4d8 !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
+    border-radius: 8px !important;
+    opacity: 1 !important;
+}
+
+[data-theme='dark'] .context-menu-list:not(.context-menu-root),
+[data-theme='dark'] .ui-menu .ui-menu,
+[data-theme='dark'] #jsd-context-menu-entries .ui-menu {
+    background-color: #242428 !important;
+    background-image: none !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+    border-radius: 8px !important;
+    opacity: 1 !important;
+}
+
+/* Opaque menu rows: when a submenu is positioned over another menu layer, the
+   row itself must cover the row underneath, not just the panel behind it. */
+html:not([data-theme='dark']) .context-menu-list .context-menu-item,
+html:not([data-theme='dark']) .ui-menu .ui-menu-item,
+html:not([data-theme='dark']) #jsd-context-menu-entries .ui-menu-item {
+    background-color: #ffffff !important;
+    background-image: none !important;
+}
+
+[data-theme='dark'] .context-menu-list .context-menu-item,
+[data-theme='dark'] .ui-menu .ui-menu-item,
+[data-theme='dark'] #jsd-context-menu-entries .ui-menu-item {
+    background-color: #242428 !important;
+    background-image: none !important;
+}
+
+html:not([data-theme='dark']) .context-menu-list .context-menu-item.context-menu-hover,
+html:not([data-theme='dark']) .context-menu-list .context-menu-item.context-menu-visible,
+html:not([data-theme='dark']) .ui-menu .ui-menu-item:hover,
+[data-theme='dark'] .context-menu-list .context-menu-item.context-menu-hover,
+[data-theme='dark'] .context-menu-list .context-menu-item.context-menu-visible,
+[data-theme='dark'] .ui-menu .ui-menu-item:hover {
+    background-color: #f4f4f5 !important;
+}
+
+[data-theme='dark'] .context-menu-list .context-menu-item.context-menu-hover,
+[data-theme='dark'] .context-menu-list .context-menu-item.context-menu-visible,
+[data-theme='dark'] .ui-menu .ui-menu-item:hover {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Generic popup surface. Collabora can render context submenus with different
+   internal class names. Paint any body-level popup that contains menu rows so
+   the panel and each row are opaque, regardless of which menu system created it. */
+body > [data-unity-menu-surface] {
+    background-color: var(--unity-menu-bg, #ffffff) !important;
+    background-image: none !important;
+    border: 1px solid var(--unity-menu-border, #d4d4d8) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
+    border-radius: 8px !important;
+    min-width: max-content !important;
+    box-sizing: border-box !important;
+}
+
+body > [data-unity-menu-surface] li,
+body > [data-unity-menu-surface] .context-menu-item,
+body > [data-unity-menu-surface] .ui-menu-item {
+    background-color: var(--unity-menu-bg, #ffffff) !important;
+    background-image: none !important;
+}
+
+body > [data-unity-menu-surface] li:hover,
+body > [data-unity-menu-surface] .context-menu-item.context-menu-hover,
+body > [data-unity-menu-surface] .context-menu-item.context-menu-visible,
+body > [data-unity-menu-surface] .ui-menu-item:hover {
+    background-color: var(--unity-menu-hover, #f4f4f5) !important;
+}
+
+/* The menu plugin measures submenus while they are hidden, which can leave a
+   zero/2px-wide panel. Size submenus from their content so the background wraps
+   the labels and rows cannot wrap into each other. */
+.context-menu-list:not(.context-menu-root) {
+    width: max-content !important;
+    min-width: max-content !important;
+    max-width: min(420px, calc(100vw - 24px)) !important;
+    height: auto !important;
+    padding: 4px 0 !important;
+    overflow: visible !important;
+    box-sizing: border-box !important;
+}
+
+.context-menu-list:not(.context-menu-root) .context-menu-item,
+.context-menu-list:not(.context-menu-root) .context-menu-item > span,
+.ui-menu .ui-menu .ui-menu-item,
+.ui-menu .ui-menu .ui-menu-item > span {
+    width: auto !important;
+    white-space: nowrap !important;
+    box-sizing: border-box !important;
+}
+
+.context-menu-list:not(.context-menu-root) .context-menu-item > span {
+    display: inline-block !important;
+}
+
+/* Equal menu rows: one fixed icon column, one fixed row height, one padding. */
+.context-menu-list .context-menu-item,
+.ui-menu .ui-menu-item,
+.ui-menu .ui-menu-item-wrapper {
+    height: 28px !important;
+    min-height: 28px !important;
+    max-height: 28px !important;
+    padding: 2px 10px !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    box-sizing: border-box !important;
+}
+
+.context-menu-list .context-menu-icon,
+.ui-menu .ui-menu-item-wrapper .ui-icon,
+.ui-menu .ui-menu-item-wrapper img {
+    flex: 0 0 18px !important;
+    width: 18px !important;
+    height: 18px !important;
+    margin: 0 !important;
+    background-size: 16px 16px !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    object-fit: contain !important;
+}
+
+.context-menu-list .context-menu-item > span,
+.ui-menu .ui-menu-item-wrapper > span {
+    line-height: 18px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+
+/* Selected/checkmark glyphs sit on the first line, not the baseline. */
+.context-menu-list .context-menu-icon-check,
+.context-menu-list .context-menu-item .ui-icon-check,
+.context-menu-list .context-menu-item [class*="check"],
+.ui-menu .ui-menu-item-wrapper .ui-icon-check,
+.ui-menu .ui-menu-item-wrapper [class*="check"] {
+    align-self: flex-start !important;
+    margin-top: 1px !important;
+    transform: translateY(-2px) !important;
+}
+
+
+/* Keep the quick ContextToolbar out of the way for the entire right-click
+   context-menu session. It is re-enabled on the next left click. */
+html.unity-context-toolbar-suppressed #context-toolbar {
+    display: none !important;
+}
+
+/* The floating quick ContextToolbar is redundant with the main toolbar and
+   caused a glitch banner over the page. Hide it unconditionally. */
+#context-toolbar,
+html.unity-context-toolbar-always-hidden #context-toolbar {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* Lock the bottom status bar so the changing "Selected: ..." text cannot
+   resize or jump the bar. Keep all status items on one line. */
+#toolbar-down {
+    height: 32px !important;
+    min-height: 32px !important;
+    max-height: 32px !important;
+    overflow: hidden !important;
+}
+
+#toolbar-down .ui-scroll-wrapper,
+#toolbar-down .root-container,
+#toolbar-down .jsdialog {
+    white-space: nowrap !important;
+}
+
+#statewordcount-container {
+    width: 230px !important;
+    min-width: 230px !important;
+    max-width: 230px !important;
+    overflow: hidden !important;
+}
+
+#StateWordCount {
+    display: inline-block !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+
+/* Right-click temporarily hides the changing selection counter. */
+html.unity-context-toolbar-suppressed #statewordcount-container {
+    visibility: hidden !important;
+}
+
+.context-menu-list {
+    position: absolute !important;
+}
+
+/* Collapse context-menu separators to a hairline. These rows also carry the
+   .context-menu-item class, so the fixed row height turns them into large
+   blank bands if this rule is missing. */
+.context-menu-list .context-menu-item.context-menu-separator,
+.context-menu-list .context-menu-separator,
+.ui-menu .ui-menu-item-separator,
+.ui-menu .ui-menu-item.ui-menu-item-separator,
+#jsd-context-menu-entries .ui-menu-item-separator {
+    height: 1px !important;
+    min-height: 1px !important;
+    max-height: 1px !important;
+    padding: 0 !important;
+    margin: 3px 8px !important;
+    display: block !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border: 0 !important;
+    border-top: 1px solid #e4e4e7 !important;
+    box-sizing: content-box !important;
+    pointer-events: none !important;
+}
+
+[data-theme='dark'] .context-menu-list .context-menu-item.context-menu-separator,
+[data-theme='dark'] .context-menu-list .context-menu-separator,
+[data-theme='dark'] .ui-menu .ui-menu-item-separator,
+[data-theme='dark'] .ui-menu .ui-menu-item.ui-menu-item-separator,
+[data-theme='dark'] #jsd-context-menu-entries .ui-menu-item-separator {
+    border-top-color: rgba(255, 255, 255, 0.14) !important;
+}

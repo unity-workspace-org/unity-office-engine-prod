@@ -1,0 +1,217 @@
+/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
+/*
+ * This file is part of the Collabora Office project.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ *
+ * This file incorporates work covered by the following license notice:
+ *
+ *   Licensed to the Apache Software Foundation (ASF) under one or more
+ *   contributor license agreements. See the NOTICE file distributed
+ *   with this work for additional information regarding copyright
+ *   ownership. The ASF licenses this file to you under the Apache
+ *   License, Version 2.0 (the "License"); you may not use this file
+ *   except in compliance with the License. You may obtain a copy of
+ *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+ */
+
+#include "ZConnectionWrapper.hxx"
+
+using namespace connectivity;
+
+using namespace com::sun::star::uno;
+using namespace com::sun::star::sdbc;
+
+OConnectionWeakWrapper::OConnectionWeakWrapper(Reference< cpo::uno::XAggregation >& _xConnection)
+{
+    setDelegation(_xConnection);
+    OSL_ENSURE(m_xConnection.is(),"OConnectionWeakWrapper: Connection must be valid!");
+}
+
+OConnectionWeakWrapper::~OConnectionWeakWrapper()
+{
+    if ( !OConnectionWeakWrapper_BASE::rBHelper.bDisposed )
+    {
+        osl_atomic_increment( &m_refCount );
+        dispose();
+    }
+}
+// XServiceInfo
+
+IMPLEMENT_SERVICE_INFO(OConnectionWeakWrapper, u"com.sun.star.sdbc.drivers.OConnectionWeakWrapper"_ustr, u"com.sun.star.sdbc.Connection"_ustr)
+
+
+Reference< XStatement > OConnectionWeakWrapper::createStatement(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->createStatement();
+}
+
+Reference< XPreparedStatement > OConnectionWeakWrapper::prepareStatement( const OUString& sql )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->prepareStatement(sql);
+}
+
+Reference< XPreparedStatement > OConnectionWeakWrapper::prepareCall( const OUString& sql )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->prepareCall(sql);
+}
+
+OUString OConnectionWeakWrapper::nativeSQL( const OUString& sql )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->nativeSQL(sql);
+}
+
+void OConnectionWeakWrapper::setAutoCommit( bool autoCommit )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+    m_xConnection->setAutoCommit(autoCommit);
+}
+
+bool OConnectionWeakWrapper::getAutoCommit(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->getAutoCommit();
+}
+
+void OConnectionWeakWrapper::commit(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    m_xConnection->commit();
+}
+
+void OConnectionWeakWrapper::rollback(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    m_xConnection->rollback();
+}
+
+bool OConnectionWeakWrapper::isClosed(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+
+    return m_xConnection->isClosed();
+}
+
+Reference< XDatabaseMetaData > OConnectionWeakWrapper::getMetaData(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->getMetaData();
+}
+
+void OConnectionWeakWrapper::setReadOnly( bool readOnly )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    m_xConnection->setReadOnly(readOnly);
+}
+
+bool OConnectionWeakWrapper::isReadOnly(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->isReadOnly();
+}
+
+void OConnectionWeakWrapper::setCatalog( const OUString& catalog )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    m_xConnection->setCatalog(catalog);
+}
+
+OUString OConnectionWeakWrapper::getCatalog(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->getCatalog();
+}
+
+void OConnectionWeakWrapper::setTransactionIsolation( sal_Int32 level )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    m_xConnection->setTransactionIsolation(level);
+}
+
+sal_Int32 OConnectionWeakWrapper::getTransactionIsolation(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->getTransactionIsolation();
+}
+
+Reference< css::container::XNameAccess > OConnectionWeakWrapper::getTypeMap(  )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    return m_xConnection->getTypeMap();
+}
+
+void OConnectionWeakWrapper::setTypeMap( const Reference< css::container::XNameAccess >& typeMap )
+{
+    ::osl::MutexGuard aGuard( m_aMutex );
+    checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+
+    m_xConnection->setTypeMap(typeMap);
+}
+
+// XCloseable
+void OConnectionWeakWrapper::close(  )
+{
+    {
+        ::osl::MutexGuard aGuard( m_aMutex );
+        checkDisposed(OConnectionWeakWrapper_BASE::rBHelper.bDisposed);
+
+    }
+    dispose();
+}
+
+
+/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
