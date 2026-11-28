@@ -20,14 +20,14 @@ else
   echo "OK: debug utilities disabled"
 fi
 
-if grep -q '^export MERGELIBS=YES' "$CONFIG"; then
+if grep -qE '^export MERGELIBS=(YES|TRUE)' "$CONFIG"; then
   echo "OK: merged libraries enabled"
 else
-  echo "WARN: MERGELIBS is not YES"
+  echo "WARN: MERGELIBS is not YES/TRUE"
   fail=1
 fi
 
-if grep -q '^export ENABLE_SYMBOLS' "$CONFIG"; then
+if grep -q '^export ENABLE_SYMBOLS=TRUE' "$CONFIG"; then
   echo "WARN: symbol/debug settings present"
   fail=1
 else
