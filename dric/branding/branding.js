@@ -132,6 +132,46 @@
 			} catch (e) {}
 		};
 
+		// Keep the dashed frame rotated after release. Writer's core still
+		// reports an axis-aligned box, so the client draws the real rotated
+		// frame from the last rotation and the object's original frame size.
+		if (!Handles.prototype.__unityRotatedFrame) {
+			Handles.prototype.__unityRotatedFrame = true;
+			var originalFrame = Handles.prototype.drawSelectionFrame;
+			Handles.prototype.drawSelectionFrame = function () {
+				var rotation = null;
+				try {
+					var id = this.sectionProperties.info && this.sectionProperties.info.id;
+					if (window.__unityRotation && window.__unityRotation.id === id)
+						rotation = window.__unityRotation;
+				} catch (e) {}
+				if (!rotation || Math.abs(rotation.angle) < 0.001) {
+					originalFrame.call(this);
+					return;
+				}
+				var rect = this.boundingRectangle.clone();
+				if (this.containerObject.isDraggingSomething() && this.containerObject.targetSection === this.name) {
+					rect.pX1 += app.calc.isRTL() ? -this.sectionProperties.lastDragDistance[0] : this.sectionProperties.lastDragDistance[0];
+					rect.pY1 += this.sectionProperties.lastDragDistance[1];
+				}
+				var cx = rect.cX1 + rect.cWidth * 0.5;
+				var cy = rect.cY1 + rect.cHeight * 0.5;
+				var w = rotation.w / app.dpiScale;
+				var h = rotation.h / app.dpiScale;
+				this.context.save();
+				this.context.setTransform(1, 0, 0, 1, 0, 0);
+				this.context.translate(cx, cy);
+				this.context.rotate(rotation.angle);
+				this.context.beginPath();
+				this.context.strokeStyle = '#1a73e8';
+				this.context.lineWidth = 1.5;
+				this.context.setLineDash([3, 3]);
+				this.context.strokeRect(-w * 0.5, -h * 0.5, w, h);
+				this.context.setLineDash([]);
+				this.context.restore();
+			};
+		}
+
 		// One preview per 50 ms keeps the outline responsive without flooding
 		// the socket. The stock value is 250 ms.
 		var originalPreview = Handles.prototype.requestShapeDragPreview;
@@ -287,19 +327,33 @@
 			return false;
 		ensureOverlay();
 		sizeOverlay();
-		var angle = 0;
+		var baseAngle = 0;
+		var frameW = rect.w;
+		var frameH = rect.h;
 		try {
 			var props = s.sectionProperties.shapeRectangleProperties;
 			if (props && typeof props.angleRadian === 'number')
-				angle = props.angleRadian;
+				baseAngle = props.angleRadian;
+			var id = s.sectionProperties.info && s.sectionProperties.info.id;
+			var prev = window.__unityRotation;
+			if (prev && prev.id === id) {
+				baseAngle = prev.angle;
+				frameW = prev.w || frameW;
+				frameH = prev.h || frameH;
+			}
 		} catch (e) {}
+		var dot0 = rotationDot(s, rotationSub(s));
 		state = {
 			section: s,
 			sub: rotationSub(s),
 			rect: rect,
 			cx: rect.x + rect.w * 0.5,
 			cy: rect.y + rect.h * 0.5,
-			angle: angle,
+			baseAngle: baseAngle,
+			frameW: frameW,
+			frameH: frameH,
+			pointerStart: dot0 ? Math.atan2(dot0.y - (rect.y + rect.h * 0.5), dot0.x - (rect.x + rect.w * 0.5)) : -Math.PI * 0.5,
+			angle: 0,
 			cap: capture(rect),
 			pointer: null,
 			el: null,
@@ -333,7 +387,7 @@
 		var py = dotY + distance[1];
 		state.pointer = { x: px, y: py };
 		var pointerAngle = Math.atan2(py - state.cy, px - state.cx);
-		var next = pointerAngle + Math.PI / 2;
+		var next = pointerAngle - state.pointerStart;
 		while (next - state.angle > Math.PI) next -= Math.PI * 2;
 		while (next - state.angle < -Math.PI) next += Math.PI * 2;
 		state.angle = next;
@@ -359,6 +413,7 @@
 		ctx.fillStyle = '#ffffff';
 		ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
 
+		var frameAngle = state.baseAngle + state.angle;
 		if (state.cap) {
 			ctx.save();
 			ctx.translate(cx, cy);
@@ -369,20 +424,22 @@
 
 		ctx.save();
 		ctx.translate(cx, cy);
-		ctx.rotate(state.angle);
+		ctx.rotate(frameAngle);
 
+		var fw = state.frameW;
+		var fh = state.frameH;
 		// Google-style blue frame.
 		ctx.strokeStyle = '#1a73e8';
 		ctx.lineWidth = 1.5;
 		ctx.setLineDash([3, 2]);
-		ctx.strokeRect(-r.w * 0.5, -r.h * 0.5, r.w, r.h);
+		ctx.strokeRect(-fw * 0.5, -fh * 0.5, fw, fh);
 		ctx.setLineDash([]);
 
 		var hw = 10;
 		var points = [
-			[-r.w * 0.5, -r.h * 0.5], [0, -r.h * 0.5], [r.w * 0.5, -r.h * 0.5],
-			[-r.w * 0.5, 0], [r.w * 0.5, 0],
-			[-r.w * 0.5, r.h * 0.5], [0, r.h * 0.5], [r.w * 0.5, r.h * 0.5]
+			[-fw * 0.5, -fh * 0.5], [0, -fh * 0.5], [fw * 0.5, -fh * 0.5],
+			[-fw * 0.5, 0], [fw * 0.5, 0],
+			[-fw * 0.5, fh * 0.5], [0, fh * 0.5], [fw * 0.5, fh * 0.5]
 		];
 		ctx.fillStyle = '#fff';
 		ctx.strokeStyle = '#1a73e8';
@@ -394,7 +451,7 @@
 
 		// Rotation dot above the top edge.
 		ctx.beginPath();
-		ctx.arc(0, -r.h * 0.5 - 30 * app.dpiScale, 6, 0, Math.PI * 2);
+		ctx.arc(0, -fh * 0.5 - 30 * app.dpiScale, 6, 0, Math.PI * 2);
 		ctx.fillStyle = '#fff';
 		ctx.fill();
 		ctx.strokeStyle = '#1a73e8';
@@ -404,7 +461,7 @@
 
 		// Angle badge near the pointer.
 		if (state.pointer) {
-			var deg = Math.round(((state.angle * 180 / Math.PI) % 360 + 360) % 360);
+			var deg = Math.round(((frameAngle * 180 / Math.PI) % 360 + 360) % 360);
 			var label = deg + '\u00b0';
 			ctx.font = '600 12px system-ui, -apple-system, sans-serif';
 			var tw = ctx.measureText(label).width;
@@ -519,8 +576,54 @@
 		} finally {
 			if (co) co.draggingSomething = previous;
 		}
+		var refresh = null;
+		try {
+			if (state) {
+				var id = state.section.sectionProperties.info && state.section.sectionProperties.info.id;
+				var absolute = state.baseAngle + state.angle;
+				window.__unityRotation = { id: id, angle: absolute, w: state.frameW, h: state.frameH };
+				refresh = { rect: state.rect, w: state.frameW, h: state.frameH, angle: absolute };
+			}
+		} catch (err) {}
 		drag = null;
 		scheduleFinish();
+		if (refresh) {
+			setTimeout(function () { refreshRotatedTiles(refresh); }, 350);
+		}
+	}
+
+	function refreshRotatedTiles(info) {
+		try {
+			var rm = window.RenderManager && window.RenderManager._instance;
+			if (!rm || !rm.getTiles || !info || !info.rect)
+				return;
+			var dpi = app.dpiScale || 1;
+			var cos = Math.abs(Math.cos(info.angle));
+			var sin = Math.abs(Math.sin(info.angle));
+			var fw = info.w * dpi;
+			var fh = info.h * dpi;
+			var bw = fw * cos + fh * sin;
+			var bh = fw * sin + fh * cos;
+			var cx = (info.rect.x + info.rect.w * 0.5) * dpi;
+			var cy = (info.rect.y + info.rect.h * 0.5) * dpi;
+			var x1 = Math.min(info.rect.x * dpi, cx - bw * 0.5) - 48;
+			var y1 = Math.min(info.rect.y * dpi, cy - bh * 0.5) - 48;
+			var x2 = Math.max((info.rect.x + info.rect.w) * dpi, cx + bw * 0.5) + 48;
+			var y2 = Math.max((info.rect.y + info.rect.h) * dpi, cy + bh * 0.5) + 48;
+			var zoom = Math.round(app.map.getZoom());
+			var tileSize = rm.tileSize || 128;
+			var dirty = 0;
+			rm.getTiles().forEach(function (tile) {
+				var c = tile.coords;
+				if (!c || c.z !== zoom) return;
+				var tx2 = c.x + tileSize;
+				var ty2 = c.y + tileSize;
+				if (tx2 < x1 || c.x > x2 || ty2 < y1 || c.y > y2) return;
+				tile.forceKeyframe();
+				dirty++;
+			});
+			if (dirty) rm.update();
+		} catch (e) {}
 	}
 
 	function install() {
