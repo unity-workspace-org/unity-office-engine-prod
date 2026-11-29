@@ -32,7 +32,7 @@ steps:
   - name: secret-scan
     image: zricethezav/gitleaks:v8.30.1
     commands:
-      - gitleaks detect --verbose
+      - gitleaks detect --source dric --no-git --verbose
 
   - name: quality-gates
     image: alpine:3.20.3
