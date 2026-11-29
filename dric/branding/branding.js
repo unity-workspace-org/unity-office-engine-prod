@@ -100,6 +100,7 @@
 // pointer instead of stepping every 250 ms.
 (function installLiveShapeResize() {
 	var attempts = 0;
+
 	function install() {
 		var defs = window.app && window.app.definitions;
 		var Handles = defs && defs.shapeHandlesSection;
@@ -152,6 +153,371 @@
 			};
 		}
 	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
+// --- LIVE ROTATION PREVIEW ---------------------------------------------------
+// The stock rotation handle only rotates a 1x1 SVG. The image and the selection
+// frame stay axis-aligned until the core replies, which feels nothing like
+// Google/Microsoft. Capture the selected image once, then draw a rotated copy,
+// a blue frame and the handles under the pointer until release. The core still
+// owns the real rotation; this is only the live preview.
+(function installLiveRotationPreview() {
+	var attempts = 0;
+	var overlay = null;
+	var ctx = null;
+	var state = null;
+	var finishTimer = null;
+	var raf = null;
+
+	function section() {
+		try {
+			var a = window.app;
+			if (!a || !a.sectionContainer || !a.CSections || !a.CSections.ShapeHandlesSection)
+				return null;
+			return a.sectionContainer.getSectionWithName(a.CSections.ShapeHandlesSection.name);
+		} catch (e) { return null; }
+	}
+
+	function shapeRect(s) {
+		try {
+			var svg = s.sectionProperties.svg;
+			if (!svg)
+				return null;
+			var l = parseFloat(svg.style.left);
+			var t = parseFloat(svg.style.top);
+			var w = parseFloat(svg.style.width);
+			var h = parseFloat(svg.style.height);
+			var container = document.querySelector('#canvas-container');
+			var cr = container ? container.getBoundingClientRect() : { x: 0, y: 0 };
+			if (isFinite(l) && isFinite(t) && w > 1 && h > 1)
+				return { x: cr.x + l, y: cr.y + t, w: w, h: h };
+			var r = svg.getBoundingClientRect();
+			if (r.width > 1 && r.height > 1)
+				return { x: r.x, y: r.y, w: r.width, h: r.height };
+		} catch (e) {}
+		return null;
+	}
+
+	function capture(rect) {
+		try {
+			var dc = document.querySelector('#document-canvas');
+			if (!dc || dc.tagName !== 'CANVAS')
+				return null;
+			var dr = dc.getBoundingClientRect();
+			var sx = (rect.x - dr.x) * (dc.width / dr.width);
+			var sy = (rect.y - dr.y) * (dc.height / dr.height);
+			var sw = rect.w * (dc.width / dr.width);
+			var sh = rect.h * (dc.height / dr.height);
+			// Drop the core's dotted selection frame from the capture.
+			var crop = 2;
+			sx += crop;
+			sy += crop;
+			sw -= crop * 2;
+			sh -= crop * 2;
+			if (sw < 4 || sh < 4)
+				return null;
+			var c = document.createElement('canvas');
+			c.width = Math.max(1, Math.round(sw));
+			c.height = Math.max(1, Math.round(sh));
+			c.getContext('2d').drawImage(dc, sx, sy, sw, sh, 0, 0, c.width, c.height);
+			return c;
+		} catch (e) { return null; }
+	}
+
+	function ensureOverlay() {
+		if (overlay)
+			return;
+		overlay = document.createElement('canvas');
+		overlay.id = 'unity-rotate-preview';
+		overlay.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;' +
+			'pointer-events:none;z-index:2147483000;';
+		document.body.appendChild(overlay);
+		ctx = overlay.getContext('2d');
+	}
+
+	function sizeOverlay() {
+		var dpr = window.devicePixelRatio || 1;
+		overlay.width = Math.round(window.innerWidth * dpr);
+		overlay.height = Math.round(window.innerHeight * dpr);
+		overlay.style.width = window.innerWidth + 'px';
+		overlay.style.height = window.innerHeight + 'px';
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+	}
+
+	function start(s) {
+		cancelFinish();
+		var rect = shapeRect(s);
+		if (!rect)
+			return false;
+		ensureOverlay();
+		sizeOverlay();
+		var angle = 0;
+		try {
+			var props = s.sectionProperties.shapeRectangleProperties;
+			if (props && typeof props.angleRadian === 'number')
+				angle = props.angleRadian;
+		} catch (e) {}
+		state = {
+			section: s,
+			rect: rect,
+			cx: rect.x + rect.w * 0.5,
+			cy: rect.y + rect.h * 0.5,
+			angle: angle,
+			cap: capture(rect),
+			pointer: null,
+			el: null,
+			vis: null,
+			svg: null,
+			svgDisplay: null
+		};
+		try {
+			state.el = s.containerObject && s.containerObject.canvas;
+			if (state.el) {
+				state.vis = state.el.style.visibility;
+				state.el.style.visibility = 'hidden';
+			}
+			state.svg = s.sectionProperties.svg;
+			if (state.svg) {
+				state.svgDisplay = state.svg.style.display;
+				state.svg.style.display = 'none';
+			}
+		} catch (e) {}
+		draw();
+		return true;
+	}
+
+	function update(distance) {
+		if (!state || !distance)
+			return;
+		var dotX = state.rect.x + state.rect.w * 0.5;
+		var dotY = state.rect.y - 30 * app.dpiScale;
+		var px = dotX + distance[0];
+		var py = dotY + distance[1];
+		state.pointer = { x: px, y: py };
+		var pointerAngle = Math.atan2(py - state.cy, px - state.cx);
+		var next = pointerAngle + Math.PI / 2;
+		while (next - state.angle > Math.PI) next -= Math.PI * 2;
+		while (next - state.angle < -Math.PI) next += Math.PI * 2;
+		state.angle = next;
+		if (raf === null) {
+			raf = requestAnimationFrame(function () {
+				raf = null;
+				draw();
+			});
+		}
+	}
+
+	function draw() {
+		if (!state || !ctx)
+			return;
+		var r = state.rect;
+		var cx = state.cx;
+		var cy = state.cy;
+		var dpr = window.devicePixelRatio || 1;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+		// Cover the old image and its old frame while the preview is shown.
+		ctx.fillStyle = '#ffffff';
+		ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+
+		if (state.cap) {
+			ctx.save();
+			ctx.translate(cx, cy);
+			ctx.rotate(state.angle);
+			ctx.drawImage(state.cap, -r.w * 0.5, -r.h * 0.5, r.w, r.h);
+			ctx.restore();
+		}
+
+		ctx.save();
+		ctx.translate(cx, cy);
+		ctx.rotate(state.angle);
+
+		// Google-style blue frame.
+		ctx.strokeStyle = '#1a73e8';
+		ctx.lineWidth = 1.5;
+		ctx.setLineDash([3, 2]);
+		ctx.strokeRect(-r.w * 0.5, -r.h * 0.5, r.w, r.h);
+		ctx.setLineDash([]);
+
+		var hw = 10;
+		var points = [
+			[-r.w * 0.5, -r.h * 0.5], [0, -r.h * 0.5], [r.w * 0.5, -r.h * 0.5],
+			[-r.w * 0.5, 0], [r.w * 0.5, 0],
+			[-r.w * 0.5, r.h * 0.5], [0, r.h * 0.5], [r.w * 0.5, r.h * 0.5]
+		];
+		ctx.fillStyle = '#fff';
+		ctx.strokeStyle = '#1a73e8';
+		ctx.lineWidth = 1.5;
+		for (var i = 0; i < points.length; i++) {
+			ctx.fillRect(points[i][0] - hw * 0.5, points[i][1] - hw * 0.5, hw, hw);
+			ctx.strokeRect(points[i][0] - hw * 0.5, points[i][1] - hw * 0.5, hw, hw);
+		}
+
+		// Rotation dot above the top edge.
+		ctx.beginPath();
+		ctx.arc(0, -r.h * 0.5 - 30 * app.dpiScale, 6, 0, Math.PI * 2);
+		ctx.fillStyle = '#fff';
+		ctx.fill();
+		ctx.strokeStyle = '#1a73e8';
+		ctx.lineWidth = 1.5;
+		ctx.stroke();
+		ctx.restore();
+
+		// Angle badge near the pointer.
+		if (state.pointer) {
+			var deg = Math.round(((state.angle * 180 / Math.PI) % 360 + 360) % 360);
+			var label = deg + '\u00b0';
+			ctx.font = '600 12px system-ui, -apple-system, sans-serif';
+			var tw = ctx.measureText(label).width;
+			var bw = tw + 12;
+			var bh = 20;
+			var bx = state.pointer.x + 14;
+			var by = state.pointer.y + 14;
+			ctx.fillStyle = '#1a73e8';
+			ctx.beginPath();
+			ctx.rect(bx, by, bw, bh);
+			ctx.fill();
+			ctx.fillStyle = '#fff';
+			ctx.textBaseline = 'middle';
+			ctx.fillText(label, bx + 6, by + bh * 0.5 + 1);
+		}
+	}
+
+	function finish() {
+		if (!state)
+			return;
+		try {
+			if (state.el)
+				state.el.style.visibility = state.vis || '';
+			if (state.svg)
+				state.svg.style.display = state.svgDisplay || '';
+		} catch (e) {}
+		if (overlay) {
+			overlay.remove();
+			overlay = null;
+			ctx = null;
+		}
+		state = null;
+	}
+
+	function scheduleFinish() {
+		cancelFinish();
+		finishTimer = setTimeout(finish, 250);
+	}
+
+	function cancelFinish() {
+		if (finishTimer) {
+			clearTimeout(finishTimer);
+			finishTimer = null;
+		}
+	}
+
+	var drag = null;
+
+	function rotationSub(s) {
+		var subs = (s && s.sectionProperties && s.sectionProperties.subSections) || [];
+		for (var i = 0; i < subs.length; i++) {
+			var info = subs[i].sectionProperties && subs[i].sectionProperties.ownInfo;
+			if (info && info.kind === 'ShapeRotationHandle')
+				return subs[i];
+		}
+		return null;
+	}
+
+	function onRotateDown(e) {
+		if (drag || e.button !== 0)
+			return;
+		try {
+			if (!window.app || !app.map || !app.map._docLoaded)
+				return;
+			var s = section();
+			if (!s)
+				return;
+			var sub = rotationSub(s);
+			var rect = shapeRect(s);
+			if (!sub || !rect)
+				return;
+			var dotX = rect.x + rect.w * 0.5;
+			var dotY = rect.y - 30 * app.dpiScale;
+			if (Math.hypot(e.clientX - dotX, e.clientY - dotY) > 14)
+				return;
+			e.preventDefault();
+			e.stopPropagation();
+			if (!start(s))
+				return;
+			drag = { sub: sub, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0 };
+			window.addEventListener('mousemove', onRotateMove, true);
+			window.addEventListener('mouseup', onRotateUp, true);
+		} catch (err) {}
+	}
+
+	function onRotateMove(e) {
+		if (!drag)
+			return;
+		e.preventDefault();
+		e.stopPropagation();
+		drag.dx = e.clientX - drag.sx;
+		drag.dy = e.clientY - drag.sy;
+		drag.sub.sectionProperties.lastDraggingDistance = [drag.dx, drag.dy];
+		update([drag.dx, drag.dy]);
+	}
+
+	function onRotateUp(e) {
+		if (!drag)
+			return;
+		e.preventDefault();
+		e.stopPropagation();
+		window.removeEventListener('mousemove', onRotateMove, true);
+		window.removeEventListener('mouseup', onRotateUp, true);
+		var sub = drag.sub;
+		sub.sectionProperties.lastDraggingDistance = [drag.dx, drag.dy];
+		var co = sub.containerObject;
+
+		var previous = co ? co.draggingSomething : undefined;
+		try {
+			if (co) co.draggingSomething = true;
+			// onMouseUp only reads lastDraggingDistance; no SimplePoint needed.
+			sub.onMouseUp(null, e);
+		} catch (err) {
+		} finally {
+			if (co) co.draggingSomething = previous;
+		}
+		drag = null;
+		scheduleFinish();
+	}
+
+	function install() {
+		var defs = window.app && window.app.definitions;
+		var Rot = defs && defs.shapeHandleRotationSubSection;
+		if (!Rot || !Rot.prototype || typeof Rot.prototype.onMouseMove !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (Rot.prototype.__unityLiveRotate) return;
+		Rot.prototype.__unityLiveRotate = true;
+
+		var move = Rot.prototype.onMouseMove;
+		var up = Rot.prototype.onMouseUp;
+
+		Rot.prototype.onMouseMove = function (position, distance) {
+			var result = move.call(this, position, distance);
+			try { update(distance); } catch (err) {}
+			return result;
+		};
+
+		Rot.prototype.onMouseUp = function (point, e) {
+			var result = up.call(this, point, e);
+			try { scheduleFinish(); } catch (err) {}
+			return result;
+		};
+	}
+
+	window.addEventListener('mousedown', onRotateDown, true);
 	if (document.readyState === 'loading')
 		document.addEventListener('DOMContentLoaded', install);
 	else
