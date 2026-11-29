@@ -42,11 +42,22 @@ steps:
       - bash -n dric/verify.sh
       - node --check dric/branding/branding.js
 
+  - name: builder-platform
+    image: ubuntu:24.04
+    platform: linux/amd64
+    depends_on:
+      - quality-gates
+    commands:
+      - uname -m
+      - test "$(uname -m)" = "x86_64"
+
   - name: build-and-push
     image: ubuntu:24.04
+    platform: linux/amd64
     depends_on:
       - secret-scan
       - quality-gates
+      - builder-platform
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - office_engine_ccache:/ccache
@@ -56,6 +67,7 @@ steps:
       DISTRO: CPLinux-LOKit-Dev
       IMAGE_REPO: ghcr.io/unity-workspace-org/uoffice-engine
       PUSH_IMAGE: "1"
+      JOBS: "2"
       CCACHE_DIR: /ccache
       GHCR_USERNAME:
         from_secret: ghcr_username
@@ -74,7 +86,7 @@ steps:
       - npm install -g sass
       - echo "$GHCR_PASSWORD" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
       - export IMAGE_TAG="${CI_COMMIT_SHA:0:8}"
-      - export JOBS="$(nproc)"
+      - export JOBS="${JOBS:-2}"
       - ./dric/build.sh
       - ./dric/verify.sh
 
