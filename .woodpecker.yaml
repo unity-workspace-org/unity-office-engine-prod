@@ -28,6 +28,9 @@ when:
 labels:
   office-engine-builder: "true"
 
+# A full production-profile build can exceed the 12h default on a cold cache.
+timeout: 1440
+
 steps:
   - name: secret-scan
     image: zricethezav/gitleaks:v8.30.1
@@ -64,7 +67,7 @@ steps:
     environment:
       DEBIAN_FRONTEND: noninteractive
       PRODUCT_NAME: Office Engine
-      DISTRO: CPLinux-LOKit-Dev
+      DISTRO: CPLinux-LOKit
       IMAGE_REPO: ghcr.io/unity-workspace-org/uoffice-engine
       PUSH_IMAGE: "1"
       JOBS: "2"
@@ -89,6 +92,7 @@ steps:
       - export JOBS="${JOBS:-2}"
       - ./dric/build.sh
       - ./dric/verify.sh
+      - ./dric/verify-production.sh
 
   - name: update-preprod
     image: alpine/git:v2.54.1
