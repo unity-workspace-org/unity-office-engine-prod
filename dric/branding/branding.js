@@ -91,6 +91,73 @@
 		start();
 })();
 
+// --- LIVE SHAPE RESIZE -------------------------------------------------------
+// Resizing updates the eight white handles, but the stock
+// calculateInitialAnglesOfShapeHandlers() never recomputes the rotation dot's
+// distance from the centre. The dot therefore stays at the old top edge while
+// the image grows or shrinks. Recompute it from the live rectangle on every
+// preview update, and shorten the preview throttle so the outline follows the
+// pointer instead of stepping every 250 ms.
+(function installLiveShapeResize() {
+	var attempts = 0;
+	function install() {
+		var defs = window.app && window.app.definitions;
+		var Handles = defs && defs.shapeHandlesSection;
+		if (!Handles || !Handles.prototype ||
+			typeof Handles.prototype.calculateInitialAnglesOfShapeHandlers !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (Handles.prototype.__unityLiveResize) return;
+		Handles.prototype.__unityLiveResize = true;
+
+		var originalAngles = Handles.prototype.calculateInitialAnglesOfShapeHandlers;
+		Handles.prototype.calculateInitialAnglesOfShapeHandlers = function (shapeRecProps) {
+			originalAngles.call(this, shapeRecProps);
+			try {
+				var rect = shapeRecProps || this.sectionProperties.shapeRectangleProperties;
+				if (!rect || !rect.height) return;
+				var distance = rect.height * 0.5 + 30 * app.dpiScale;
+				var subs = this.sectionProperties.subSections || [];
+				for (var i = 0; i < subs.length; i++) {
+					var info = subs[i].sectionProperties && subs[i].sectionProperties.ownInfo;
+					if (info && info.kind === 'ShapeRotationHandle') {
+						subs[i].sectionProperties.distanceToCenter = distance;
+						// moveHandlesOnDrag computes y as center - distance*sin(angle),
+						// so +PI/2 puts the dot above the top edge.
+						subs[i].sectionProperties.initialAngle = Math.PI / 2;
+					}
+				}
+			} catch (e) {}
+		};
+
+		// One preview per 50 ms keeps the outline responsive without flooding
+		// the socket. The stock value is 250 ms.
+		var originalPreview = Handles.prototype.requestShapeDragPreview;
+		if (typeof originalPreview === 'function') {
+			Handles.prototype.requestShapeDragPreview = function (handleId, point) {
+				try {
+					var last = this.sectionProperties.shapeDragPreviewRequestTime;
+					if (last !== null && Date.now() - last < 50) {
+						this.sectionProperties.queuedShapeDragPreview = {
+							handleId: handleId,
+							point: point
+						};
+						return;
+					}
+					this.sendShapeDragPreviewRequest(handleId, point);
+				} catch (e) {
+					originalPreview.call(this, handleId, point);
+				}
+			};
+		}
+	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
 // --- SAME-ORIGIN WEBSOCKET --------------------------------------------------
 // The editor shell can be served from the portal host (office...) while the
 // build-time data-host points at uoffice.... coolwsd rejects a cross-origin
