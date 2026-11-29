@@ -383,8 +383,6 @@ class ShapeHandleScalingSubSection extends ShapeHandleSubSection {
 
 		this.sectionProperties.parentHandlerSection.calculateInitialAnglesOfShapeHandlers(shapeRecProps);
 
-		const halfWidth = this.sectionProperties.parentHandlerSection.sectionProperties.handleWidth * 0.5;
-		const halfHeight = this.sectionProperties.parentHandlerSection.sectionProperties.handleHeight * 0.5;
 		const subSections = this.sectionProperties.parentHandlerSection.sectionProperties.subSections;
 
 		let x = 0, y = 0;
@@ -396,7 +394,9 @@ class ShapeHandleScalingSubSection extends ShapeHandleSubSection {
 			pointAngle = subSection.sectionProperties.initialAngle + shapeRecProps.angleRadian;
 			x = shapeRecProps.center.pX + subSection.sectionProperties.distanceToCenter * Math.cos(pointAngle);
 			y = shapeRecProps.center.pY - subSection.sectionProperties.distanceToCenter * Math.sin(pointAngle);
-			subSection.setPosition(x - halfWidth, y - halfHeight);
+			// Each handle has its own size (the rotation dot is slightly
+			// larger than the white squares).
+			subSection.setPosition(x - subSection.size[0] * 0.5, y - subSection.size[1] * 0.5);
 		}
 
 		if (!this.sectionProperties.cropModeEnabled)

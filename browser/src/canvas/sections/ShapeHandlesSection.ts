@@ -229,6 +229,13 @@ class ShapeHandlesSection extends CanvasSectionObject {
 					subSection.sectionProperties.distanceToCenter = halfDiagonal;
 					subSection.sectionProperties.initialAngle = Math.atan2(-shapeRecProps.height * 0.5, -xSign * shapeRecProps.width * 0.5);
 				}
+				else if (subSection.sectionProperties.ownInfo.kind === 'ShapeRotationHandle') {
+					// The dot sits 30 px above the top edge. Recompute it with
+					// the live rectangle so it follows a height resize instead
+					// of staying at the pre-drag top edge.
+					subSection.sectionProperties.distanceToCenter = shapeRecProps.height * 0.5 + 30 * app.dpiScale;
+					subSection.sectionProperties.initialAngle = Math.PI / 2;
+				}
 			}
 		}
 	}
@@ -883,7 +890,9 @@ class ShapeHandlesSection extends CanvasSectionObject {
 	*/
 	public requestShapeDragPreview(handleId: any, point: cool.SimplePoint) {
 		const requestTime = this.sectionProperties.shapeDragPreviewRequestTime;
-		if (requestTime !== null && Date.now() - requestTime < 250) {
+		// 50 ms keeps the outline and handles tracking the pointer; the stock
+		// 250 ms made a resize look like it stepped every quarter second.
+		if (requestTime !== null && Date.now() - requestTime < 50) {
 			this.sectionProperties.queuedShapeDragPreview = { handleId: handleId, point: point };
 			return;
 		}
