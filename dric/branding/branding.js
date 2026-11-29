@@ -149,6 +149,26 @@
 	try { window.WebSocket = Wrapped; } catch (e) {}
 })();
 
+// --- NO LOADING SKELETON ----------------------------------------------------
+// The Tiles section paints grey heading/paragraph bars over a page while its
+// zoom tiles are missing. On a fast zoom those bars flash and read as render
+// corruption; keep the plain page background instead.
+(function installNoLoadingSkeleton() {
+	setInterval(function () {
+		try {
+			var a = window.app;
+			if (!a || !a.sectionContainer || !a.CSections || !a.CSections.Tiles)
+				return;
+			var section = a.sectionContainer.getSectionWithName(a.CSections.Tiles.name);
+			if (section && typeof section.drawWriterLoadingSkeleton === 'function' &&
+				!section.__unityNoSkeleton) {
+				section.__unityNoSkeleton = true;
+				section.drawWriterLoadingSkeleton = function () {};
+			}
+		} catch (e) {}
+	}, 1000);
+})();
+
 // Collabora CODE forces its welcome feature on in non-home mode. Branding loads
 // before the deferred application bundle, so disable both the automatic modal
 // and its "Latest Updates" menu entry without enabling connection-limited home mode.
