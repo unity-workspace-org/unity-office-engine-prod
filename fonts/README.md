@@ -42,9 +42,10 @@ These are the legacy/display Khmer families previously uploaded to the WOPI
 - **Regional / display:** Khmer Arun, Khmer DottedExtend, Khmer Eng,
   Khmer Kampongtrach, Khmer Kampot, Khmer Kep, Khmer Khao I Dang, Khmer Kolab,
   Khmer Angkulileka, Khmer Arrow, Khmer Chantha, Khmer Chrieng1, Khmer
-- **Legacy / other:** Khmer OS Freehand, Kh-TSKanTout, NiDA Chenla, Khmer M1,
-  Khmer M2, Khmer MEF1, Khmer MEF2, Kh Metal Chrieng, Kh Bokor, Kh Dangrek,
-  Kantumruy Pro
+- **Legacy / other:** Khmer OS Freehand, Kh-TSKanTout (file also declares
+  Khmer CLP E1), NiDA Chenla (file also declares Khmer CLP A1), Khmer Arun
+  (file also declares Khmer Element), Khmer M1, Khmer M2, Khmer MEF1,
+  Khmer MEF2, Kh Metal Chrieng, Kh Bokor, Kh Dangrek, Kantumruy Pro
 
 ## Adding a font
 
