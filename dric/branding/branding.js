@@ -663,38 +663,59 @@
 // The engine sends comment dates as UTC ISO strings without a trailing "Z".
 // JavaScript then parses them as local time, so a comment written at 22:28
 // local shows as 15:28. Append the missing UTC marker and render in the
-// browser's locale.
+// browser's locale. Production 26.04.3.2 renders comments from
+// `updateContent`; the newer source engine calls `updateMetadata`. Patch
+// whichever method the running build exposes.
 (function installCommentDateTimezone() {
 	var attempts = 0;
+
+	function fix(comment) {
+		try {
+			var raw = comment.sectionProperties.data && comment.sectionProperties.data.dateTime;
+			if (!raw) return;
+			// Some engine builds append ",..." metadata to the ISO value.
+			var text = String(raw).trim().replace(/,.*$/, '');
+			if (!/[zZ]$|[+-]\d{2}:?\d{2}$/.test(text))
+				text += 'Z';
+			var date = new Date(text);
+			if (isNaN(date.getTime())) return;
+			var options = {
+				weekday: 'short', year: 'numeric', month: 'short',
+				day: 'numeric', hour: 'numeric', minute: 'numeric'
+			};
+			var target = comment.sectionProperties.contentDate;
+			if (target)
+				target.innerText = date.toLocaleDateString(String.locale, options);
+		} catch (e) {}
+	}
+
+	function wrap(C, name) {
+		if (!C || !C.prototype || typeof C.prototype[name] !== 'function') return false;
+		var original = C.prototype[name];
+		if (original.__unityCommentDate) return true;
+		var wrapped = function () {
+			var result;
+			try {
+				result = original.apply(this, arguments);
+			} finally {
+				fix(this);
+			}
+			return result;
+		};
+		wrapped.__unityCommentDate = true;
+		C.prototype[name] = wrapped;
+		return true;
+	}
+
 	function install() {
 		var C = window.app && window.app.definitions && window.app.definitions.Comment;
-		if (!C || !C.prototype || typeof C.prototype.updateMetadata !== 'function') {
+		var patched = wrap(C, 'updateMetadata');
+		patched = wrap(C, 'updateContent') || patched;
+		if (!patched) {
 			if (++attempts < 240) setTimeout(install, 250);
 			return;
 		}
-		if (C.prototype.__unityCommentDate) return;
 		C.prototype.__unityCommentDate = true;
-		var original = C.prototype.updateMetadata;
-		C.prototype.updateMetadata = function () {
-			var result = original.apply(this, arguments);
-			try {
-				var raw = this.sectionProperties.data && this.sectionProperties.data.dateTime;
-				if (!raw) return result;
-				var text = String(raw);
-				if (!/[zZ]$|[+-]\d{2}:?\d{2}$/.test(text))
-					text += 'Z';
-				var date = new Date(text);
-				if (!isNaN(date.getTime())) {
-					var options = {
-						weekday: 'short', year: 'numeric', month: 'short',
-						day: 'numeric', hour: 'numeric', minute: 'numeric'
-					};
-					this.sectionProperties.contentDate.innerText =
-						date.toLocaleDateString(String.locale, options);
-				}
-			} catch (e) {}
-			return result;
-		};
 	}
 	if (document.readyState === 'loading')
 		document.addEventListener('DOMContentLoaded', install);
