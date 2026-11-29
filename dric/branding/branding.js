@@ -184,6 +184,29 @@
 
 	function shapeRect(s) {
 		try {
+			var canvas = s.containerObject && s.containerObject.canvas;
+			if (!canvas)
+				return null;
+			var cr = canvas.getBoundingClientRect();
+			var hw = s.sectionProperties.handleWidth || 12;
+			var subs = s.sectionProperties.subSections || [];
+			var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+			for (var i = 0; i < subs.length; i++) {
+				var info = subs[i].sectionProperties && subs[i].sectionProperties.ownInfo;
+				var dp = subs[i].documentPosition;
+				if (!info || !dp || !/^[1-8]$/.test(String(info.kind)))
+					continue;
+				var x = cr.x + dp.vX + hw * 0.5;
+				var y = cr.y + dp.vY + hw * 0.5;
+				if (x < minX) minX = x;
+				if (y < minY) minY = y;
+				if (x > maxX) maxX = x;
+				if (y > maxY) maxY = y;
+			}
+			if (isFinite(minX))
+				return { x: minX - hw * 0.5, y: minY - hw * 0.5, w: maxX - minX + hw, h: maxY - minY + hw };
+		} catch (e) {}
+		try {
 			var svg = s.sectionProperties.svg;
 			if (!svg)
 				return null;
@@ -192,14 +215,23 @@
 			var w = parseFloat(svg.style.width);
 			var h = parseFloat(svg.style.height);
 			var container = document.querySelector('#canvas-container');
-			var cr = container ? container.getBoundingClientRect() : { x: 0, y: 0 };
+			var cr2 = container ? container.getBoundingClientRect() : { x: 0, y: 0 };
 			if (isFinite(l) && isFinite(t) && w > 1 && h > 1)
-				return { x: cr.x + l, y: cr.y + t, w: w, h: h };
-			var r = svg.getBoundingClientRect();
-			if (r.width > 1 && r.height > 1)
-				return { x: r.x, y: r.y, w: r.width, h: r.height };
+				return { x: cr2.x + l, y: cr2.y + t, w: w, h: h };
 		} catch (e) {}
 		return null;
+	}
+
+	function rotationDot(s, sub) {
+		try {
+			var canvas = s.containerObject && s.containerObject.canvas;
+			var dp = sub && sub.documentPosition;
+			if (!canvas || !dp)
+				return null;
+			var cr = canvas.getBoundingClientRect();
+			var size = sub.size || [15, 15];
+			return { x: cr.x + dp.vX + size[0] * 0.5, y: cr.y + dp.vY + size[1] * 0.5 };
+		} catch (e) { return null; }
 	}
 
 	function capture(rect) {
@@ -263,6 +295,7 @@
 		} catch (e) {}
 		state = {
 			section: s,
+			sub: rotationSub(s),
 			rect: rect,
 			cx: rect.x + rect.w * 0.5,
 			cy: rect.y + rect.h * 0.5,
@@ -293,8 +326,9 @@
 	function update(distance) {
 		if (!state || !distance)
 			return;
-		var dotX = state.rect.x + state.rect.w * 0.5;
-		var dotY = state.rect.y - 30 * app.dpiScale;
+		var dot = rotationDot(state.section, state.sub) || { x: state.rect.x + state.rect.w * 0.5, y: state.rect.y - 30 * app.dpiScale };
+		var dotX = dot.x;
+		var dotY = dot.y;
 		var px = dotX + distance[0];
 		var py = dotY + distance[1];
 		state.pointer = { x: px, y: py };
@@ -439,12 +473,10 @@
 			if (!s)
 				return;
 			var sub = rotationSub(s);
-			var rect = shapeRect(s);
-			if (!sub || !rect)
+			var dot = rotationDot(s, sub);
+			if (!sub || !dot)
 				return;
-			var dotX = rect.x + rect.w * 0.5;
-			var dotY = rect.y - 30 * app.dpiScale;
-			if (Math.hypot(e.clientX - dotX, e.clientY - dotY) > 14)
+			if (Math.hypot(e.clientX - dot.x, e.clientY - dot.y) > 16)
 				return;
 			e.preventDefault();
 			e.stopPropagation();
