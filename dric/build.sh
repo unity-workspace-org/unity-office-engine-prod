@@ -152,10 +152,13 @@ PY
   note "installing Khmer fonts and font fallback"
   FONT_DIR="$INSTDIR/opt/collaboraoffice/share/fonts/truetype"
   mkdir -p "$FONT_DIR"
-  cp "$ROOT"/dric/fonts/*.ttf "$ROOT"/dric/fonts/*.ttc "$FONT_DIR/"
-  cp "$ROOT/dric/fonts/fc_local.conf" "$FONT_DIR/fc_local.conf"
+  # fonts/ is the general, brand-independent font source. It holds both the
+  # Khmer Digital fallback set and the 37-font Khmer pack, so every image has
+  # them without depending on the WOPI fonts volume.
+  cp "$ROOT"/fonts/*.ttf "$ROOT"/fonts/*.ttc "$FONT_DIR/"
+  cp "$ROOT/fonts/fc_local.conf" "$FONT_DIR/fc_local.conf"
   mkdir -p "$INSTDIR/etc/fonts/conf.d"
-  cp "$ROOT/dric/fonts/99-unity-office-khmer.conf" "$INSTDIR/etc/fonts/conf.d/"
+  cp "$ROOT/fonts/99-unity-office-khmer.conf" "$INSTDIR/etc/fonts/conf.d/"
 
   note "installing runtime coolwsd config"
   install -D "$ROOT/dric/coolwsd/coolwsd.xml" "$INSTDIR/etc/coolwsd/coolwsd.xml"

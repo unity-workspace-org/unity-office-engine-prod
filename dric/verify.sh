@@ -77,7 +77,8 @@ fi
 echo "-- runtime config"
 COOLWSD_XML="$INSTDIR/etc/coolwsd/coolwsd.xml"
 COOLKIT_XCU="$INSTDIR/etc/coolwsd/coolkitconfig.xcu"
-FC_LOCAL="$INSTDIR/opt/collaboraoffice/share/fonts/truetype/fc_local.conf"
+FONT_DIR="$INSTDIR/opt/collaboraoffice/share/fonts/truetype"
+FC_LOCAL="$FONT_DIR/fc_local.conf"
 KHCONF="$INSTDIR/etc/fonts/conf.d/99-unity-office-khmer.conf"
 for f in "$COOLWSD_XML" "$COOLKIT_XCU" "$FC_LOCAL" "$KHCONF"; do
   if [ -f "$f" ]; then
@@ -106,17 +107,41 @@ else
   fail=1
 fi
 
-echo "-- Khmer fonts"
+echo "-- Khmer fonts (engine fallback set)"
 for font in Battambang-Regular.ttf KantumruyPro.ttf Moul-Regular.ttf \
             Siemreap.ttf KhmerOSMuolLight.ttf KhmerOSSiemreap.ttf \
             "Khmer MN.ttc" "Khmer Sangam MN.ttf" TacteingA.ttf; do
-  if [ -f "$INSTDIR/opt/collaboraoffice/share/fonts/truetype/$font" ]; then
+  if [ -f "$FONT_DIR/$font" ]; then
     echo "OK: $font"
   else
     echo "WARN: missing $font"
     fail=1
   fi
 done
+
+# The source-controlled Khmer pack must be baked into every image so a fresh
+# cluster does not depend on the WOPI fonts volume.
+echo "-- Khmer font pack"
+KHMER_PACK="KantumruyProItalic-Bold-Italic.ttf Kh-Battambang.ttf Kh-Bokor.ttf \
+Kh-Dangrek.ttf Kh-Fasthand.ttf Kh-Koulen.ttf Kh-KoulenL.ttf Kh-Metal-Chrieng.ttf \
+Kh-Muol-Pali.ttf Kh-Muol.ttf Kh-Siemreap.ttf KhMPSFasthand.ttf KhmM1.ttf KhmM2.ttf \
+Khmer.ttf KhmerAngkulileka.ttf KhmerArrow.ttf KhmerChantha.ttf KhmerChrieng1.ttf \
+KhmerDottedExtend.ttf KhmerEng.ttf KhmerKampongtrach.ttf KhmerKampot.ttf KhmerKep.ttf \
+KhmerKolab.ttf KhmerMEF1.ttf KhmerMEF2.ttf KhmerMondulkiri-s.ttf \
+KhmerMondulkiri-sSemibold.ttf KhmerMondulkiri-sxdict.ttf KhmerMondulkiri-sxhigh.ttf \
+KhmerMuol.ttf KhmerOSfreehand.ttf Khmer_CLP_A1.ttf Khmer_CLP_E1.ttf \
+Khmer_Element.ttf Khmer_Khao_I_Dang.ttf"
+pack_missing=0
+for font in $KHMER_PACK; do
+  if [ ! -f "$FONT_DIR/$font" ]; then
+    echo "WARN: missing $font"
+    fail=1
+    pack_missing=1
+  fi
+done
+if [ "$pack_missing" -eq 0 ]; then
+  echo "OK: all 37 Khmer pack fonts present"
+fi
 
 echo "-- branding parity"
 if [ -f "$BRAND" ]; then

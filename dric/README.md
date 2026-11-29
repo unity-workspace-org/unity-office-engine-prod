@@ -113,13 +113,30 @@ The script:
 4. Copies our browser branding and Khmer Digital fonts.
 5. Builds a `linux/amd64` image using `docker/from-source/<distro>`.
 
+## Fonts
+
+All font files live in the repo-root `fonts/` directory, not under `dric/`.
+`dric/build.sh` copies every `.ttf`/`.ttc` file into
+`/opt/collaboraoffice/share/fonts/truetype`, so an engine image build always
+contains the full set.
+
+- `KhmerDigital-*.ttf` — the nine-weight MPTC fallback family used for
+  unmatched Khmer text and generic sans-serif/serif/monospace.
+- `Battambang`, `Kantumruy Pro`, `Khmer MN`, `Khmer Sangam MN`,
+  `Khmer OS Muol Light`, `Khmer OS Siemreap`, `Moul`, `Siemreap`, `Tacteing` —
+  the engine fallback set.
+- 37 Khmer display/legacy families (Khmer OS Freehand, NiDA Chenla,
+  Mondulkiri, Kh Muol/Koulen/Battambang, CLP, MEF, ...) — the source-controlled
+  pack, so images do not depend on the WOPI fonts volume.
+
+`dric/verify.sh` fails the build if any of the 37 pack files is missing.
+
 ## Branding
 
 - `branding/branding.js` — product name, logo, editor behavior and the
   dialog-name fallback.
 - `branding/branding.css` — theme overrides.
 - `branding/images/` — DRIC logo, icon and Khmer toolbar icons.
-- `fonts/` — Khmer Digital faces and the fontconfig fallback rule.
 
 The compiled engine product name is set at configure time (`PRODUCT_NAME`,
 default **Office Engine**). The web portal passes the deployment's
