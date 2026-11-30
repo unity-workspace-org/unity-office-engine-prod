@@ -70,7 +70,9 @@ steps:
       DISTRO: CPLinux-LOKit
       IMAGE_REPO: ghcr.io/unity-workspace-org/uoffice-engine
       PUSH_IMAGE: "1"
-      JOBS: "2"
+      # Two parallel g++ jobs exhausted memory on dbdocfun.cxx.
+      # Run one compiler at a time; ccache keeps the retry short.
+      JOBS: "1"
       CCACHE_DIR: /ccache
       GHCR_USERNAME:
         from_secret: ghcr_username
@@ -89,7 +91,7 @@ steps:
       - npm install -g sass
       - echo "$GHCR_PASSWORD" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
       - export IMAGE_TAG="${CI_COMMIT_SHA:0:8}"
-      - export JOBS="${JOBS:-2}"
+      - export JOBS="${JOBS:-1}"
       - ./dric/build.sh
       - ./dric/verify.sh
       - ./dric/verify-production.sh
