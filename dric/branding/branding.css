@@ -932,18 +932,11 @@ html.unity-direct-editor label[for='document-name-input'] {
 
 /* ==========================================================================
    DARK DOCUMENT BORDER VISIBILITY
-   LibreOffice's dark document background leaves 1px table, cell and shape
-   borders as black lines, so they disappear. The SVG filter in the editor
-   shell lifts only long, isolated 1px horizontal/vertical dark lines to a
-   light grey. Thick dark areas (photos, QR modules) are deliberately left
-   untouched, and light mode is unaffected.
+   Writer maps table, cell and shape borders to the light foreground colour
+   when the document background is dark (sw/source/core/layout/paintfrm.cxx).
+   Do not add a canvas-wide SVG filter here: it also detects thin dark photo
+   details such as hair and fabric, painting white speckles over images.
    ========================================================================== */
-@media screen {
-    [data-bg-theme='dark'] #document-canvas,
-    [data-bg-theme='dark'] .leaflet-canvas-container > canvas {
-        filter: url(#unity-dark-border-lift) !important;
-    }
-}
 
 /* ==========================================================================
    CONTEXT MENU SPACING
