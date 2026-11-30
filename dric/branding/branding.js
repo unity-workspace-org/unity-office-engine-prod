@@ -91,574 +91,6 @@
 		start();
 })();
 
-// --- LIVE SHAPE RESIZE -------------------------------------------------------
-// Resizing updates the eight white handles, but the stock
-// calculateInitialAnglesOfShapeHandlers() never recomputes the rotation dot's
-// distance from the centre. The dot therefore stays at the old top edge while
-// the image grows or shrinks. Recompute it from the live rectangle on every
-// preview update, and shorten the preview throttle so the outline follows the
-// pointer instead of stepping every 250 ms.
-(function installLiveShapeResize() {
-	var attempts = 0;
-
-	function install() {
-		var defs = window.app && window.app.definitions;
-		var Handles = defs && defs.shapeHandlesSection;
-		if (!Handles || !Handles.prototype ||
-			typeof Handles.prototype.calculateInitialAnglesOfShapeHandlers !== 'function') {
-			if (++attempts < 240) setTimeout(install, 250);
-			return;
-		}
-		if (Handles.prototype.__unityLiveResize) return;
-		Handles.prototype.__unityLiveResize = true;
-
-		var originalAngles = Handles.prototype.calculateInitialAnglesOfShapeHandlers;
-		Handles.prototype.calculateInitialAnglesOfShapeHandlers = function (shapeRecProps) {
-			originalAngles.call(this, shapeRecProps);
-			try {
-				var rect = shapeRecProps || this.sectionProperties.shapeRectangleProperties;
-				if (!rect || !rect.height) return;
-				var distance = rect.height * 0.5 + 30 * app.dpiScale;
-				var subs = this.sectionProperties.subSections || [];
-				for (var i = 0; i < subs.length; i++) {
-					var info = subs[i].sectionProperties && subs[i].sectionProperties.ownInfo;
-					if (info && info.kind === 'ShapeRotationHandle') {
-						subs[i].sectionProperties.distanceToCenter = distance;
-						// moveHandlesOnDrag computes y as center - distance*sin(angle),
-						// so +PI/2 puts the dot above the top edge.
-						subs[i].sectionProperties.initialAngle = Math.PI / 2;
-					}
-				}
-			} catch (e) {}
-		};
-
-		// Keep the dashed frame rotated after release. Writer's core still
-		// reports an axis-aligned box, so the client draws the real rotated
-		// frame from the last rotation and the object's original frame size.
-		if (!Handles.prototype.__unityRotatedFrame) {
-			Handles.prototype.__unityRotatedFrame = true;
-			var originalFrame = Handles.prototype.drawSelectionFrame;
-			Handles.prototype.drawSelectionFrame = function () {
-				var rotation = null;
-				try {
-					var id = this.sectionProperties.info && this.sectionProperties.info.id;
-					if (window.__unityRotation && window.__unityRotation.id === id)
-						rotation = window.__unityRotation;
-				} catch (e) {}
-				if (!rotation || Math.abs(rotation.angle) < 0.001) {
-					originalFrame.call(this);
-					return;
-				}
-				var rect = this.boundingRectangle.clone();
-				if (this.containerObject.isDraggingSomething() && this.containerObject.targetSection === this.name) {
-					rect.pX1 += app.calc.isRTL() ? -this.sectionProperties.lastDragDistance[0] : this.sectionProperties.lastDragDistance[0];
-					rect.pY1 += this.sectionProperties.lastDragDistance[1];
-				}
-				var cx = rect.cX1 + rect.cWidth * 0.5;
-				var cy = rect.cY1 + rect.cHeight * 0.5;
-				var w = rotation.w / app.dpiScale;
-				var h = rotation.h / app.dpiScale;
-				this.context.save();
-				this.context.setTransform(1, 0, 0, 1, 0, 0);
-				this.context.translate(cx, cy);
-				this.context.rotate(rotation.angle);
-				this.context.beginPath();
-				this.context.strokeStyle = '#1a73e8';
-				this.context.lineWidth = 1.5;
-				this.context.setLineDash([3, 3]);
-				this.context.strokeRect(-w * 0.5, -h * 0.5, w, h);
-				this.context.setLineDash([]);
-				this.context.restore();
-			};
-		}
-
-		// One preview per 50 ms keeps the outline responsive without flooding
-		// the socket. The stock value is 250 ms.
-		var originalPreview = Handles.prototype.requestShapeDragPreview;
-		if (typeof originalPreview === 'function') {
-			Handles.prototype.requestShapeDragPreview = function (handleId, point) {
-				try {
-					var last = this.sectionProperties.shapeDragPreviewRequestTime;
-					if (last !== null && Date.now() - last < 50) {
-						this.sectionProperties.queuedShapeDragPreview = {
-							handleId: handleId,
-							point: point
-						};
-						return;
-					}
-					this.sendShapeDragPreviewRequest(handleId, point);
-				} catch (e) {
-					originalPreview.call(this, handleId, point);
-				}
-			};
-		}
-	}
-	if (document.readyState === 'loading')
-		document.addEventListener('DOMContentLoaded', install);
-	else
-		install();
-})();
-
-// --- LIVE ROTATION PREVIEW ---------------------------------------------------
-// The stock rotation handle only rotates a 1x1 SVG. The image and the selection
-// frame stay axis-aligned until the core replies, which feels nothing like
-// Google/Microsoft. Capture the selected image once, then draw a rotated copy,
-// a blue frame and the handles under the pointer until release. The core still
-// owns the real rotation; this is only the live preview.
-(function installLiveRotationPreview() {
-	var attempts = 0;
-	var overlay = null;
-	var ctx = null;
-	var state = null;
-	var finishTimer = null;
-	var raf = null;
-
-	function section() {
-		try {
-			var a = window.app;
-			if (!a || !a.sectionContainer || !a.CSections || !a.CSections.ShapeHandlesSection)
-				return null;
-			return a.sectionContainer.getSectionWithName(a.CSections.ShapeHandlesSection.name);
-		} catch (e) { return null; }
-	}
-
-	function shapeRect(s) {
-		try {
-			var canvas = s.containerObject && s.containerObject.canvas;
-			if (!canvas)
-				return null;
-			var cr = canvas.getBoundingClientRect();
-			var hw = s.sectionProperties.handleWidth || 12;
-			var subs = s.sectionProperties.subSections || [];
-			var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-			for (var i = 0; i < subs.length; i++) {
-				var info = subs[i].sectionProperties && subs[i].sectionProperties.ownInfo;
-				var dp = subs[i].documentPosition;
-				if (!info || !dp || !/^[1-8]$/.test(String(info.kind)))
-					continue;
-				var x = cr.x + dp.vX + hw * 0.5;
-				var y = cr.y + dp.vY + hw * 0.5;
-				if (x < minX) minX = x;
-				if (y < minY) minY = y;
-				if (x > maxX) maxX = x;
-				if (y > maxY) maxY = y;
-			}
-			if (isFinite(minX))
-				return { x: minX - hw * 0.5, y: minY - hw * 0.5, w: maxX - minX + hw, h: maxY - minY + hw };
-		} catch (e) {}
-		try {
-			var svg = s.sectionProperties.svg;
-			if (!svg)
-				return null;
-			var l = parseFloat(svg.style.left);
-			var t = parseFloat(svg.style.top);
-			var w = parseFloat(svg.style.width);
-			var h = parseFloat(svg.style.height);
-			var container = document.querySelector('#canvas-container');
-			var cr2 = container ? container.getBoundingClientRect() : { x: 0, y: 0 };
-			if (isFinite(l) && isFinite(t) && w > 1 && h > 1)
-				return { x: cr2.x + l, y: cr2.y + t, w: w, h: h };
-		} catch (e) {}
-		return null;
-	}
-
-	function rotationDot(s, sub) {
-		try {
-			var canvas = s.containerObject && s.containerObject.canvas;
-			var dp = sub && sub.documentPosition;
-			if (!canvas || !dp)
-				return null;
-			var cr = canvas.getBoundingClientRect();
-			var size = sub.size || [15, 15];
-			return { x: cr.x + dp.vX + size[0] * 0.5, y: cr.y + dp.vY + size[1] * 0.5 };
-		} catch (e) { return null; }
-	}
-
-	function capture(rect) {
-		try {
-			var dc = document.querySelector('#document-canvas');
-			if (!dc || dc.tagName !== 'CANVAS')
-				return null;
-			var dr = dc.getBoundingClientRect();
-			var sx = (rect.x - dr.x) * (dc.width / dr.width);
-			var sy = (rect.y - dr.y) * (dc.height / dr.height);
-			var sw = rect.w * (dc.width / dr.width);
-			var sh = rect.h * (dc.height / dr.height);
-			// Drop the core's dotted selection frame from the capture.
-			var crop = 2;
-			sx += crop;
-			sy += crop;
-			sw -= crop * 2;
-			sh -= crop * 2;
-			if (sw < 4 || sh < 4)
-				return null;
-			var c = document.createElement('canvas');
-			c.width = Math.max(1, Math.round(sw));
-			c.height = Math.max(1, Math.round(sh));
-			c.getContext('2d').drawImage(dc, sx, sy, sw, sh, 0, 0, c.width, c.height);
-			return c;
-		} catch (e) { return null; }
-	}
-
-	function ensureOverlay() {
-		if (overlay)
-			return;
-		overlay = document.createElement('canvas');
-		overlay.id = 'unity-rotate-preview';
-		overlay.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;' +
-			'pointer-events:none;z-index:2147483000;';
-		document.body.appendChild(overlay);
-		ctx = overlay.getContext('2d');
-	}
-
-	function sizeOverlay() {
-		var dpr = window.devicePixelRatio || 1;
-		overlay.width = Math.round(window.innerWidth * dpr);
-		overlay.height = Math.round(window.innerHeight * dpr);
-		overlay.style.width = window.innerWidth + 'px';
-		overlay.style.height = window.innerHeight + 'px';
-		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	}
-
-	function start(s) {
-		cancelFinish();
-		var rect = shapeRect(s);
-		if (!rect)
-			return false;
-		ensureOverlay();
-		sizeOverlay();
-		var baseAngle = 0;
-		var frameW = rect.w;
-		var frameH = rect.h;
-		try {
-			var props = s.sectionProperties.shapeRectangleProperties;
-			if (props && typeof props.angleRadian === 'number')
-				baseAngle = props.angleRadian;
-			var id = s.sectionProperties.info && s.sectionProperties.info.id;
-			var prev = window.__unityRotation;
-			if (prev && prev.id === id) {
-				baseAngle = prev.angle;
-				frameW = prev.w || frameW;
-				frameH = prev.h || frameH;
-			}
-		} catch (e) {}
-		var dot0 = rotationDot(s, rotationSub(s));
-		state = {
-			section: s,
-			sub: rotationSub(s),
-			rect: rect,
-			cx: rect.x + rect.w * 0.5,
-			cy: rect.y + rect.h * 0.5,
-			baseAngle: baseAngle,
-			frameW: frameW,
-			frameH: frameH,
-			pointerStart: dot0 ? Math.atan2(dot0.y - (rect.y + rect.h * 0.5), dot0.x - (rect.x + rect.w * 0.5)) : -Math.PI * 0.5,
-			angle: 0,
-			cap: capture(rect),
-			pointer: null,
-			el: null,
-			vis: null,
-			svg: null,
-			svgDisplay: null
-		};
-		try {
-			state.el = s.containerObject && s.containerObject.canvas;
-			if (state.el) {
-				state.vis = state.el.style.visibility;
-				state.el.style.visibility = 'hidden';
-			}
-			state.svg = s.sectionProperties.svg;
-			if (state.svg) {
-				state.svgDisplay = state.svg.style.display;
-				state.svg.style.display = 'none';
-			}
-		} catch (e) {}
-		draw();
-		return true;
-	}
-
-	function update(distance) {
-		if (!state || !distance)
-			return;
-		var dot = rotationDot(state.section, state.sub) || { x: state.rect.x + state.rect.w * 0.5, y: state.rect.y - 30 * app.dpiScale };
-		var dotX = dot.x;
-		var dotY = dot.y;
-		var px = dotX + distance[0];
-		var py = dotY + distance[1];
-		state.pointer = { x: px, y: py };
-		var pointerAngle = Math.atan2(py - state.cy, px - state.cx);
-		var next = pointerAngle - state.pointerStart;
-		while (next - state.angle > Math.PI) next -= Math.PI * 2;
-		while (next - state.angle < -Math.PI) next += Math.PI * 2;
-		state.angle = next;
-		if (raf === null) {
-			raf = requestAnimationFrame(function () {
-				raf = null;
-				draw();
-			});
-		}
-	}
-
-	function draw() {
-		if (!state || !ctx)
-			return;
-		var r = state.rect;
-		var cx = state.cx;
-		var cy = state.cy;
-		var dpr = window.devicePixelRatio || 1;
-		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-
-		// Cover the old image and its old frame while the preview is shown.
-		ctx.fillStyle = '#ffffff';
-		ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
-
-		var frameAngle = state.baseAngle + state.angle;
-		if (state.cap) {
-			ctx.save();
-			ctx.translate(cx, cy);
-			ctx.rotate(state.angle);
-			ctx.drawImage(state.cap, -r.w * 0.5, -r.h * 0.5, r.w, r.h);
-			ctx.restore();
-		}
-
-		ctx.save();
-		ctx.translate(cx, cy);
-		ctx.rotate(frameAngle);
-
-		var fw = state.frameW;
-		var fh = state.frameH;
-		// Google-style blue frame.
-		ctx.strokeStyle = '#1a73e8';
-		ctx.lineWidth = 1.5;
-		ctx.setLineDash([3, 2]);
-		ctx.strokeRect(-fw * 0.5, -fh * 0.5, fw, fh);
-		ctx.setLineDash([]);
-
-		var hw = 10;
-		var points = [
-			[-fw * 0.5, -fh * 0.5], [0, -fh * 0.5], [fw * 0.5, -fh * 0.5],
-			[-fw * 0.5, 0], [fw * 0.5, 0],
-			[-fw * 0.5, fh * 0.5], [0, fh * 0.5], [fw * 0.5, fh * 0.5]
-		];
-		ctx.fillStyle = '#fff';
-		ctx.strokeStyle = '#1a73e8';
-		ctx.lineWidth = 1.5;
-		for (var i = 0; i < points.length; i++) {
-			ctx.fillRect(points[i][0] - hw * 0.5, points[i][1] - hw * 0.5, hw, hw);
-			ctx.strokeRect(points[i][0] - hw * 0.5, points[i][1] - hw * 0.5, hw, hw);
-		}
-
-		// Rotation dot above the top edge.
-		ctx.beginPath();
-		ctx.arc(0, -fh * 0.5 - 30 * app.dpiScale, 6, 0, Math.PI * 2);
-		ctx.fillStyle = '#fff';
-		ctx.fill();
-		ctx.strokeStyle = '#1a73e8';
-		ctx.lineWidth = 1.5;
-		ctx.stroke();
-		ctx.restore();
-
-		// Angle badge near the pointer.
-		if (state.pointer) {
-			var deg = Math.round(((frameAngle * 180 / Math.PI) % 360 + 360) % 360);
-			var label = deg + '\u00b0';
-			ctx.font = '600 12px system-ui, -apple-system, sans-serif';
-			var tw = ctx.measureText(label).width;
-			var bw = tw + 12;
-			var bh = 20;
-			var bx = state.pointer.x + 14;
-			var by = state.pointer.y + 14;
-			ctx.fillStyle = '#1a73e8';
-			ctx.beginPath();
-			ctx.rect(bx, by, bw, bh);
-			ctx.fill();
-			ctx.fillStyle = '#fff';
-			ctx.textBaseline = 'middle';
-			ctx.fillText(label, bx + 6, by + bh * 0.5 + 1);
-		}
-	}
-
-	function finish() {
-		if (!state)
-			return;
-		try {
-			if (state.el)
-				state.el.style.visibility = state.vis || '';
-			if (state.svg)
-				state.svg.style.display = state.svgDisplay || '';
-		} catch (e) {}
-		if (overlay) {
-			overlay.remove();
-			overlay = null;
-			ctx = null;
-		}
-		state = null;
-	}
-
-	function scheduleFinish() {
-		cancelFinish();
-		finishTimer = setTimeout(finish, 250);
-	}
-
-	function cancelFinish() {
-		if (finishTimer) {
-			clearTimeout(finishTimer);
-			finishTimer = null;
-		}
-	}
-
-	var drag = null;
-
-	function rotationSub(s) {
-		var subs = (s && s.sectionProperties && s.sectionProperties.subSections) || [];
-		for (var i = 0; i < subs.length; i++) {
-			var info = subs[i].sectionProperties && subs[i].sectionProperties.ownInfo;
-			if (info && info.kind === 'ShapeRotationHandle')
-				return subs[i];
-		}
-		return null;
-	}
-
-	function onRotateDown(e) {
-		if (drag || e.button !== 0)
-			return;
-		try {
-			if (!window.app || !app.map || !app.map._docLoaded)
-				return;
-			var s = section();
-			if (!s)
-				return;
-			var sub = rotationSub(s);
-			var dot = rotationDot(s, sub);
-			if (!sub || !dot)
-				return;
-			if (Math.hypot(e.clientX - dot.x, e.clientY - dot.y) > 16)
-				return;
-			e.preventDefault();
-			e.stopPropagation();
-			if (!start(s))
-				return;
-			drag = { sub: sub, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0 };
-			window.addEventListener('mousemove', onRotateMove, true);
-			window.addEventListener('mouseup', onRotateUp, true);
-		} catch (err) {}
-	}
-
-	function onRotateMove(e) {
-		if (!drag)
-			return;
-		e.preventDefault();
-		e.stopPropagation();
-		drag.dx = e.clientX - drag.sx;
-		drag.dy = e.clientY - drag.sy;
-		drag.sub.sectionProperties.lastDraggingDistance = [drag.dx, drag.dy];
-		update([drag.dx, drag.dy]);
-	}
-
-	function onRotateUp(e) {
-		if (!drag)
-			return;
-		e.preventDefault();
-		e.stopPropagation();
-		window.removeEventListener('mousemove', onRotateMove, true);
-		window.removeEventListener('mouseup', onRotateUp, true);
-		var sub = drag.sub;
-		sub.sectionProperties.lastDraggingDistance = [drag.dx, drag.dy];
-		var co = sub.containerObject;
-
-		var previous = co ? co.draggingSomething : undefined;
-		try {
-			if (co) co.draggingSomething = true;
-			// onMouseUp only reads lastDraggingDistance; no SimplePoint needed.
-			sub.onMouseUp(null, e);
-		} catch (err) {
-		} finally {
-			if (co) co.draggingSomething = previous;
-		}
-		var refresh = null;
-		try {
-			if (state) {
-				var id = state.section.sectionProperties.info && state.section.sectionProperties.info.id;
-				var absolute = state.baseAngle + state.angle;
-				window.__unityRotation = { id: id, angle: absolute, w: state.frameW, h: state.frameH };
-				refresh = { rect: state.rect, w: state.frameW, h: state.frameH, angle: absolute };
-			}
-		} catch (err) {}
-		drag = null;
-		scheduleFinish();
-		if (refresh) {
-			setTimeout(function () { refreshRotatedTiles(refresh); }, 350);
-		}
-	}
-
-	function refreshRotatedTiles(info) {
-		try {
-			var rm = window.RenderManager && window.RenderManager._instance;
-			if (!rm || !rm.getTiles || !info || !info.rect)
-				return;
-			var dpi = app.dpiScale || 1;
-			var cos = Math.abs(Math.cos(info.angle));
-			var sin = Math.abs(Math.sin(info.angle));
-			var fw = info.w * dpi;
-			var fh = info.h * dpi;
-			var bw = fw * cos + fh * sin;
-			var bh = fw * sin + fh * cos;
-			var cx = (info.rect.x + info.rect.w * 0.5) * dpi;
-			var cy = (info.rect.y + info.rect.h * 0.5) * dpi;
-			var x1 = Math.min(info.rect.x * dpi, cx - bw * 0.5) - 48;
-			var y1 = Math.min(info.rect.y * dpi, cy - bh * 0.5) - 48;
-			var x2 = Math.max((info.rect.x + info.rect.w) * dpi, cx + bw * 0.5) + 48;
-			var y2 = Math.max((info.rect.y + info.rect.h) * dpi, cy + bh * 0.5) + 48;
-			var zoom = Math.round(app.map.getZoom());
-			var tileSize = rm.tileSize || 128;
-			var dirty = 0;
-			rm.getTiles().forEach(function (tile) {
-				var c = tile.coords;
-				if (!c || c.z !== zoom) return;
-				var tx2 = c.x + tileSize;
-				var ty2 = c.y + tileSize;
-				if (tx2 < x1 || c.x > x2 || ty2 < y1 || c.y > y2) return;
-				tile.forceKeyframe();
-				dirty++;
-			});
-			if (dirty) rm.update();
-		} catch (e) {}
-	}
-
-	function install() {
-		var defs = window.app && window.app.definitions;
-		var Rot = defs && defs.shapeHandleRotationSubSection;
-		if (!Rot || !Rot.prototype || typeof Rot.prototype.onMouseMove !== 'function') {
-			if (++attempts < 240) setTimeout(install, 250);
-			return;
-		}
-		if (Rot.prototype.__unityLiveRotate) return;
-		Rot.prototype.__unityLiveRotate = true;
-
-		var move = Rot.prototype.onMouseMove;
-		var up = Rot.prototype.onMouseUp;
-
-		Rot.prototype.onMouseMove = function (position, distance) {
-			var result = move.call(this, position, distance);
-			try { update(distance); } catch (err) {}
-			return result;
-		};
-
-		Rot.prototype.onMouseUp = function (point, e) {
-			var result = up.call(this, point, e);
-			try { scheduleFinish(); } catch (err) {}
-			return result;
-		};
-	}
-
-	window.addEventListener('mousedown', onRotateDown, true);
-	if (document.readyState === 'loading')
-		document.addEventListener('DOMContentLoaded', install);
-	else
-		install();
-})();
-
 // --- COMMENT TIMESTAMP TIMEZONE ---------------------------------------------
 // The engine sends comment dates as UTC ISO strings without a trailing "Z".
 // JavaScript then parses them as local time, so a comment written at 22:28
@@ -716,6 +148,111 @@
 			return;
 		}
 		C.prototype.__unityCommentDate = true;
+	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
+// --- WRITER: MOVE PARAGRAPH UP/DOWN -----------------------------------------
+// Collabora exposes .uno:MoveUp / .uno:MoveDown but does not put them in the
+// Writer text context menu. Add them for editable Writer documents only.
+(function installMoveParagraphMenu() {
+	var attempts = 0;
+
+	function install() {
+		var map = window.app && window.app.map;
+		var menu = map && map._contextMenu;
+		if (!menu || !menu.options || typeof menu._amendContextMenuData !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (menu.__unityMoveParagraph) return;
+		menu.__unityMoveParagraph = true;
+
+		var allow = menu.options.allowlist;
+		if (allow && Array.isArray(allow.text)) {
+			['MoveUp', 'MoveDown'].forEach(function (command) {
+				if (allow.text.indexOf(command) === -1) allow.text.push(command);
+			});
+		}
+		// The legacy jQuery menu builds its icon from this allowlist. Add the
+		// two commands so they get the same icon column as Cut/Copy/Paste.
+		if (window.app && app.IconUtil && Array.isArray(app.IconUtil.commandsWithIcons)) {
+			['MoveUp', 'MoveDown'].forEach(function (command) {
+				if (app.IconUtil.commandsWithIcons.indexOf(command) === -1)
+					app.IconUtil.commandsWithIcons.push(command);
+			});
+		}
+
+		var originalAmend = menu._amendContextMenuData;
+		menu._amendContextMenuData = function (obj) {
+			originalAmend.call(this, obj);
+			try {
+				if (!map || map.getDocType() !== 'text') return;
+				if (typeof map.isReadOnlyMode === 'function' && map.isReadOnlyMode()) return;
+				var items = obj && obj.menu;
+				if (!Array.isArray(items)) return;
+				for (var i = 0; i < items.length; i++) {
+					if (items[i] && (items[i].command === '.uno:MoveUp' ||
+						items[i].command === '.uno:MoveDown')) return;
+				}
+				var index = -1;
+				for (var j = 0; j < items.length; j++) {
+					if (items[j] && items[j].command === '.uno:Paste') { index = j; break; }
+				}
+				if (index < 0) {
+					for (var k = 0; k < items.length; k++) {
+						if (items[k] && items[k].command === '.uno:Cut') { index = k; break; }
+					}
+				}
+				if (index < 0) index = 0;
+				items.splice(index + 1, 0,
+					{ text: 'Move Paragraph Up', type: 'command', command: '.uno:MoveUp', enabled: 'true' },
+					{ text: 'Move Paragraph Down', type: 'command', command: '.uno:MoveDown', enabled: 'true' });
+			} catch (e) {}
+		};
+
+		// 26.04.3.2 uses the legacy jQuery menu (icons are HTML links).
+		// Newer source builds use the JSDialog menu (icons are `img` fields).
+		var jsdialogMenu = typeof menu._getMenuEntries === 'function';
+		if (jsdialogMenu) {
+			var originalEntries = menu._getMenuEntries;
+			menu._getMenuEntries = function (contextMenu) {
+				var entries = originalEntries.call(this, contextMenu);
+				try {
+					if (!entries || !window.app || !app.LOUtil) return entries;
+					var up = app.LOUtil.getURL('images/lc_moveup.svg');
+					var down = app.LOUtil.getURL('images/lc_movedown.svg');
+					for (var i = 0; i < entries.length; i++) {
+						if (entries[i].uno === '.uno:MoveUp' && up) entries[i].img = up;
+						if (entries[i].uno === '.uno:MoveDown' && down) entries[i].img = down;
+					}
+				} catch (e) {}
+				return entries;
+			};
+		}
+
+		var originalCreate = menu._createContextMenuStructure;
+		menu._createContextMenuStructure = function (obj) {
+			var result = originalCreate.call(this, obj);
+			try {
+				if (jsdialogMenu) {
+					if (result['.uno:MoveUp']) result['.uno:MoveUp'].name = 'Move Paragraph Up';
+					if (result['.uno:MoveDown']) result['.uno:MoveDown'].name = 'Move Paragraph Down';
+				} else if (window.app && app.IconUtil &&
+					typeof app.IconUtil.createMenuItemLink === 'function') {
+					if (result['.uno:MoveUp'])
+						result['.uno:MoveUp'].name =
+							app.IconUtil.createMenuItemLink('Move Paragraph Up', 'MoveUp');
+					if (result['.uno:MoveDown'])
+						result['.uno:MoveDown'].name =
+							app.IconUtil.createMenuItemLink('Move Paragraph Down', 'MoveDown');
+				}
+			} catch (e) {}
+			return result;
+		};
 	}
 	if (document.readyState === 'loading')
 		document.addEventListener('DOMContentLoaded', install);
