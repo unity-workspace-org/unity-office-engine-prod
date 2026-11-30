@@ -65,6 +65,46 @@ Primitive2DReference PolyPolygonGraphicPrimitive2D::create2DDecomposition(
         return nullptr;
     }
 
+    // A rotated picture-filled shape arrives here as a rotated polygon. The
+    // generic path below maps the fill to the polygon's axis-aligned bound
+    // rectangle, so the masked result is stretched into triangular wedges.
+    // For a parallelogram (the common rectangle/quad case) map the unit fill
+    // directly onto the four corners instead, which keeps the bitmap aligned
+    // with the rotated shape.
+    if (!getFillGraphic().getTiling() && 1 == getB2DPolyPolygon().count())
+    {
+        const basegfx::B2DPolygon& rPolygon = getB2DPolyPolygon().getB2DPolygon(0);
+        const sal_uInt32 nPointCount = rPolygon.count();
+
+        if (4 == nPointCount || (5 == nPointCount && rPolygon.isClosed()))
+        {
+            const basegfx::B2DPoint aP0(rPolygon.getB2DPoint(0));
+            const basegfx::B2DPoint aP1(rPolygon.getB2DPoint(1));
+            const basegfx::B2DPoint aP2(rPolygon.getB2DPoint(2));
+            const basegfx::B2DPoint aP3(rPolygon.getB2DPoint(3));
+            const basegfx::B2DVector aEdge1(aP1 - aP0);
+            const basegfx::B2DVector aEdge2(aP3 - aP0);
+            const basegfx::B2DVector aEdge3(aP2 - aP1);
+            const basegfx::B2DVector aEdge4(aP2 - aP3);
+
+            if (basegfx::fTools::equal(aEdge1.getX(), aEdge4.getX())
+                && basegfx::fTools::equal(aEdge1.getY(), aEdge4.getY())
+                && basegfx::fTools::equal(aEdge2.getX(), aEdge3.getX())
+                && basegfx::fTools::equal(aEdge2.getY(), aEdge3.getY()))
+            {
+                const basegfx::B2DHomMatrix aQuadTransform(
+                    aEdge1.getX(), aEdge2.getX(), aP0.getX(),
+                    aEdge1.getY(), aEdge2.getY(), aP0.getY());
+                Primitive2DReference aContent(createFillGraphicPrimitive2D(
+                    aQuadTransform, getFillGraphic(), getTransparency()));
+
+                if (aContent)
+                    return new MaskPrimitive2D(
+                        getB2DPolyPolygon(), Primitive2DContainer{ aContent });
+            }
+        }
+    }
+
     // create SubSequence with FillGraphicPrimitive2D based on polygon range
     const basegfx::B2DRange aOutRange(getB2DPolyPolygon().getB2DRange());
     const basegfx::B2DHomMatrix aTransform(basegfx::utils::createScaleTranslateB2DHomMatrix(
