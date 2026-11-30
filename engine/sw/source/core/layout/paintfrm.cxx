@@ -878,6 +878,18 @@ void SwLineRects::PaintLines( OutputDevice *pOut, SwPaintProperties const &prope
     ConnectEdges( pOut, properties );
     const Color *pLast = nullptr;
 
+    // On a dark document background, authored black/dark cell and table
+    // borders would disappear. Render those as white for the current view
+    // only; the document model and light mode are untouched.
+    const bool bDarkDocument =
+        properties.pSGlobalShell && properties.pSGlobalShell->GetViewOptions() &&
+        properties.pSGlobalShell->GetViewOptions()->GetDocColor().IsDark();
+    auto getPaintColor = [bDarkDocument](const Color& rColor) -> Color {
+        if (bDarkDocument && rColor.GetLuminance() < 0x40)
+            return COL_WHITE;
+        return rColor;
+    };
+
     bool bPaint2nd = false;
     size_t nMinCount = m_aLineRects.size();
 
@@ -932,8 +944,9 @@ void SwLineRects::PaintLines( OutputDevice *pOut, SwPaintProperties const &prope
                     Application::GetSettings().GetStyleSettings().GetHighContrastMode() )
                     pOut->SetDrawMode( DrawModeFlags::Default );
 
-                pOut->SetLineColor( *pLast );
-                pOut->SetFillColor( *pLast );
+                const Color aLineColor = getPaintColor( *pLast );
+                pOut->SetLineColor( aLineColor );
+                pOut->SetFillColor( aLineColor );
                 pOut->SetDrawMode( nOldDrawMode );
             }
 
@@ -969,7 +982,9 @@ void SwLineRects::PaintLines( OutputDevice *pOut, SwPaintProperties const &prope
                     pOut->SetDrawMode( DrawModeFlags::Default );
                 }
 
-                pOut->SetFillColor( *pLast );
+                const Color aLineColor = getPaintColor( *pLast );
+                pOut->SetLineColor( aLineColor );
+                pOut->SetFillColor( aLineColor );
                 pOut->SetDrawMode( nOldDrawMode );
             }
             if( !rLRect.IsEmpty() )
