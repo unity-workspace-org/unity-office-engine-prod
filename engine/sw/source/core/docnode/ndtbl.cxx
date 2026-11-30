@@ -53,6 +53,7 @@
 #include <pam.hxx>
 #include <swcrsr.hxx>
 #include <swmodule.hxx>
+#include <viewopt.hxx>
 #include <swtable.hxx>
 #include <swundo.hxx>
 #include <tblsel.hxx>
@@ -124,7 +125,11 @@ static void lcl_SetDfltBoxAttr( SwFrameFormat& rFormat, sal_uInt8 nId )
     }
 
     const bool bHTML = rFormat.getIDocumentSettingAccess().get(DocumentSettingId::HTML_MODE);
-    Color aCol( bHTML ? COL_GRAY : COL_BLACK );
+    // Follow the current document background: a black default border would be
+    // nearly invisible on the dark page. The paint path maps black/white
+    // table borders back to the contrasting colour when the theme changes.
+    const bool bDarkDoc = SwViewOption::GetCurrentViewOptions().GetDocColor().IsDark();
+    Color aCol( bHTML ? COL_GRAY : (bDarkDoc ? COL_WHITE : COL_BLACK) );
     // Default border in Writer: 0.5pt (matching Word)
     SvxBorderLine aLine( &aCol, SvxBorderLineWidth::VeryThin );
     if ( bHTML )
