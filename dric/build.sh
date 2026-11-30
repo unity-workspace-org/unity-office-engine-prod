@@ -70,9 +70,14 @@ fi
 if [ "$SKIP_ENGINE" != "1" ]; then
   note "building engine ($DISTRO) with product name: $PRODUCT_NAME"
   cd "$ROOT/engine"
+  # LibreOffice's top-level Makefile re-invokes gbuild with its own
+  # PARALLELISM (default: nproc), so "make -j$JOBS" alone does not cap the
+  # engine compile. Pass the limit into configure as well; otherwise a low-RAM
+  # builder runs one g++ per CPU and gets OOM-killed.
   ./autogen.sh \
     --with-distro="$DISTRO" \
     --with-product-name="$PRODUCT_NAME" \
+    --with-parallelism="$JOBS" \
     --disable-epm \
     --without-package-format \
     --disable-symbols
