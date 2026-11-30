@@ -91,6 +91,103 @@
 		start();
 })();
 
+
+// --- PERSISTENT NATIVE SELECTION FRAME --------------------------------------
+// The native frame is a rotated quad (v1..v4), but it is only repainted when
+// the handles section happens to redraw. Keep the real quad on a transparent
+// overlay so the frame stays visible after rotate/resize. The native frame
+// method is silenced to avoid drawing the same quad twice.
+(function installPersistentSelectionFrame() {
+	var section = null;
+	var canvas = null;
+	var context = null;
+	var lastKey = '';
+	var lastClear = false;
+
+	function findSection() {
+		try {
+			var a = window.app;
+			if (!a || !a.sectionContainer || !a.CSections || !a.CSections.ShapeHandlesSection)
+				return null;
+			return a.sectionContainer.getSectionWithName(a.CSections.ShapeHandlesSection.name);
+		} catch (e) { return null; }
+	}
+
+	function ensureCanvas() {
+		var host = document.getElementById('canvas-container');
+		if (!host) return false;
+		if (!canvas || !canvas.parentNode) {
+			canvas = document.createElement('canvas');
+			canvas.id = 'unity-selection-frame';
+			canvas.style.position = 'absolute';
+			canvas.style.left = '0';
+			canvas.style.top = '0';
+			canvas.style.width = '100%';
+			canvas.style.height = '100%';
+			canvas.style.pointerEvents = 'none';
+			canvas.style.zIndex = '1200';
+			host.appendChild(canvas);
+			context = canvas.getContext('2d');
+		}
+		var dpr = window.devicePixelRatio || 1;
+		var w = Math.max(1, Math.round(host.clientWidth * dpr));
+		var h = Math.max(1, Math.round(host.clientHeight * dpr));
+		if (canvas.width !== w || canvas.height !== h) {
+			canvas.width = w;
+			canvas.height = h;
+			lastKey = '';
+		}
+		context.setTransform(dpr, 0, 0, dpr, 0, 0);
+		return true;
+	}
+
+	function clear() {
+		if (!context || !canvas) return;
+		context.save();
+		context.setTransform(1, 0, 0, 1, 0, 0);
+		context.clearRect(0, 0, canvas.width, canvas.height);
+		context.restore();
+		lastClear = true;
+		lastKey = '';
+	}
+
+	function paint() {
+		requestAnimationFrame(paint);
+		if (!ensureCanvas()) return;
+		var s = findSection();
+		if (!s) { if (!lastClear) clear(); return; }
+		if (s !== section) {
+			section = s;
+			try { s.drawSelectionFrame = function () {}; } catch (e) {}
+		}
+		var r = s.boundingRectangle;
+		var visible = s.showSection !== false && s.isVisible !== false;
+		if (!visible || !r || !isFinite(r.v1X) || !isFinite(r.v2X) ||
+			!isFinite(r.v3X) || !isFinite(r.v4X)) {
+			if (!lastClear) clear();
+			return;
+		}
+		var key = [r.v1X, r.v1Y, r.v2X, r.v2Y, r.v3X, r.v3Y, r.v4X, r.v4Y].join(',');
+		if (key === lastKey && !lastClear) return;
+		lastKey = key;
+		lastClear = false;
+		context.clearRect(0, 0, canvas.width, canvas.height);
+		context.beginPath();
+		context.moveTo(r.v1X, r.v1Y);
+		context.lineTo(r.v2X, r.v2Y);
+		context.lineTo(r.v4X, r.v4Y);
+		context.lineTo(r.v3X, r.v3Y);
+		context.closePath();
+		context.strokeStyle = '#1a73e8';
+		context.lineWidth = 1.5;
+		context.setLineDash([4, 3]);
+		context.stroke();
+		context.setLineDash([]);
+	}
+
+	requestAnimationFrame(paint);
+})();
+
 // --- COMMENT TIMESTAMP TIMEZONE ---------------------------------------------
 // The engine sends comment dates as UTC ISO strings without a trailing "Z".
 // JavaScript then parses them as local time, so a comment written at 22:28
