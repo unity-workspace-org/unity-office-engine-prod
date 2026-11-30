@@ -138,8 +138,8 @@ css = '<!--%BRANDING_CSS%-->'
 js = '<!--%BRANDING_JS%-->'
 if css not in s or js not in s:
     raise SystemExit('branding placeholders missing from cool.html')
-s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css?v=20261130-native" />')
-s = s.replace(js, '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261130-native"></script>')
+s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css?v=20261130-persistent" />')
+s = s.replace(js, '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261130-persistent"></script>')
 cool.write_text(s)
 PY
   mkdir -p "$DIST/images"
