@@ -882,11 +882,17 @@ void SwLineRects::PaintLines( OutputDevice *pOut, SwPaintProperties const &prope
     // borders would disappear. Render those as white for the current view
     // only; the document model and light mode are untouched.
     const bool bDarkDocument =
-        properties.pSGlobalShell && properties.pSGlobalShell->GetViewOptions() &&
-        properties.pSGlobalShell->GetViewOptions()->GetDocColor().IsDark();
+        properties.pSGlobalShell && properties.pSGlobalShell->GetViewOptions()
+            ? properties.pSGlobalShell->GetViewOptions()->GetDocColor().IsDark()
+            : SwViewOption::GetCurrentViewOptions().GetDocColor().IsDark();
     auto getPaintColor = [bDarkDocument](const Color& rColor) -> Color {
+        // Default table borders are stored as black in light mode and white in
+        // dark mode. Render them with the contrasting colour so switching the
+        // document background keeps the table grid visible.
         if (bDarkDocument && rColor.GetLuminance() < 0x40)
             return COL_WHITE;
+        if (!bDarkDocument && rColor == COL_WHITE)
+            return COL_BLACK;
         return rColor;
     };
 
