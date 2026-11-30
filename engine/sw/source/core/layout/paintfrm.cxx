@@ -886,13 +886,10 @@ void SwLineRects::PaintLines( OutputDevice *pOut, SwPaintProperties const &prope
             ? properties.pSGlobalShell->GetViewOptions()->GetDocColor().IsDark()
             : SwViewOption::GetCurrentViewOptions().GetDocColor().IsDark();
     auto getPaintColor = [bDarkDocument](const Color& rColor) -> Color {
-        // Default table borders are stored as black in light mode and white in
-        // dark mode. Render them with the contrasting colour so switching the
-        // document background keeps the table grid visible.
+        // Existing documents commonly store table borders as black. Render
+        // those as white on a dark page; explicit border colours are kept.
         if (bDarkDocument && rColor.GetLuminance() < 0x40)
             return COL_WHITE;
-        if (!bDarkDocument && rColor == COL_WHITE)
-            return COL_BLACK;
         return rColor;
     };
 
