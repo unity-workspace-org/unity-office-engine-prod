@@ -397,27 +397,11 @@ function unityPartList(map) {
 	}
 }
 
-function unityPartIndex(map, list) {
-	var current = map._docLayer && map._docLayer._selectedPart;
-	for (var i = 0; i < list.length; i++) {
-		if (list[i] && list[i].part === current) return i;
-	}
-	return -1;
-}
-
+// Previews are addressed by the document part id, so translate a 0-based
+// slide index to `partList[index].part`. Real part ids are left untouched.
 function unityResolvePart(map, part) {
 	var list = unityPartList(map);
 	if (!list || !list.length) return part;
-
-	if (part === 'next' || part === 'prev') {
-		var current = unityPartIndex(map, list);
-		if (current < 0) return part;
-		var target = part === 'next' ? current + 1 : current - 1;
-		if (target < 0) target = 0;
-		if (target >= list.length) target = list.length - 1;
-		return list[target] && typeof list[target].part === 'number' ? list[target].part : part;
-	}
-
 	if (typeof part !== 'number' || !isFinite(part)) return part;
 
 	// UI callers (thumbnail click, arrows, PageUp/PageDown) pass a 0-based
@@ -433,8 +417,24 @@ function unityResolvePart(map, part) {
 	return part;
 }
 
-// Wrap setPart/selectPart so every navigation path (thumbnails, arrows,
-// PageUp/PageDown, ctrl/shift selection) targets a real part.
+// setPart is the opposite: `_selectedPart` is a 0-based slide index. Passing
+// it a real part id (249) satisfies setPart's own bounds check only while
+// `_parts` is temporarily widened, then leaves `_selectedPart=249`; the
+// status bar and previews index `partList[249]`, so the canvas goes blank and
+// the old slide stays visible. Convert real ids back to indexes instead.
+function unitySetPartIndex(map, part) {
+	var list = unityPartList(map);
+	if (!list || !list.length || typeof part !== 'number' || !isFinite(part)) return part;
+	if (part >= 0 && part < list.length) return part;
+	for (var i = 0; i < list.length; i++) {
+		if (list[i] && list[i].part === part) return i;
+	}
+	return part;
+}
+
+// Wrap setPart so navigation paths that pass a real part id still land on the
+// matching slide index. `next`/`prev` and normal indexes are passed straight
+// through to Collabora's implementation.
 function unityInstallPartNavigation(map) {
 	if (map._unityPartNav) return;
 	if (typeof map.isPresentationOrDrawing !== 'function') return;
@@ -444,24 +444,11 @@ function unityInstallPartNavigation(map) {
 	if (typeof map.setPart === 'function' && !map._unityOrigSetPart) {
 		map._unityOrigSetPart = map.setPart;
 		map.setPart = function (part) {
-			var layer = this._docLayer;
-			var list = unityPartList(this);
-			var id = unityResolvePart(this, part);
-			if (!layer || !list || typeof id !== 'number') {
-				return map._unityOrigSetPart.apply(this, arguments);
+			var index = unitySetPartIndex(this, part);
+			if (typeof index === 'number' && index !== part) {
+				return map._unityOrigSetPart.call(this, index);
 			}
-
-			// Collabora validates `part < _parts`, where _parts is the *count*
-			// of slides; with gapped part ids a real id (217) is always
-			// rejected. Widen the bound for the call, then restore it so the
-			// rest of the UI keeps seeing the real slide count.
-			var savedParts = layer._parts;
-			layer._parts = Math.max(savedParts, list[list.length - 1].part + 1);
-			try {
-				return map._unityOrigSetPart.call(this, id);
-			} finally {
-				layer._parts = savedParts;
-			}
+			return map._unityOrigSetPart.apply(this, arguments);
 		};
 	}
 }
