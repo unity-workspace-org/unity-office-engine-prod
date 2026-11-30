@@ -1517,6 +1517,18 @@ SfxItemSet SdrEditView::GetGeoAttrFromMarked() const
         SfxItemSet aMarkAttr(GetAttrFromMarked(false)); // because of AutoGrowHeight and corner radius
         tools::Rectangle aRect(GetMarkedObjRect());
 
+        // For a single rotated/sheared object GetMarkedObjRect() is the
+        // axis-aligned bound rect. Reporting that as Width/Height makes the
+        // Position and Size dialog present the larger bound box as the
+        // object's size, so confirming the dialog after a rotation resizes
+        // the object. Report its own unrotated geometry instead.
+        if (rMarkList.GetMarkCount() == 1)
+        {
+            SdrObject* pObj = rMarkList.GetMark(0)->GetMarkedSdrObj();
+            if (pObj && (pObj->GetRotateAngle() != 0_deg100 || pObj->GetShearAngle() != 0_deg100))
+                aRect = pObj->GetLogicRect();
+        }
+
         if(GetSdrPageView())
         {
             GetSdrPageView()->LogicToPagePos(aRect);
