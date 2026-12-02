@@ -89,6 +89,8 @@ steps:
       - tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
       - node --version
       - npm install -g sass
+      - ccache -M 30G
+      - ccache -s
       - echo "$GHCR_PASSWORD" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
       - export IMAGE_TAG="${CI_COMMIT_SHA:0:8}"
       - export JOBS="${JOBS:-3}"
