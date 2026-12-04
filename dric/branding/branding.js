@@ -2209,60 +2209,203 @@ window.addEventListener('message', function(e) {
 
 // --- 4. AUTO-RECOVERY & STORAGE ERROR INTERCEPTOR ---
 (function initStorageErrorRecovery() {
-	// Collabora shows "Unauthorized WOPI host" for any failed CheckFileInfo -
-	// in practice an expired access token rather than a host allowlist problem.
-	// Reloading the same URL reproduces it. Instead, hand the browser back to
-	// the portal editor route, which mints a fresh token and reopens the file.
-	function unityRecoverToPortal() {
-		var target = '';
-		try {
-			if (unityCleanUrl && unityCleanUrl.charAt(0) === '/') target = unityCleanUrl;
-		} catch (e) {}
+	// Collabora surfaces storage/socket failures as blocking dialogs:
+	// "Unauthorized WOPI host", "Failed to read document from storage",
+	// "we cannot connect to your document", "server has been disconnected",
+	// and "the document could not be locked".
+	//
+	// The bridge retries transient Drive/token failures, so anything that still
+	// reaches this layer is handled here: remove the raw dialog, show a branded
+	// reconnecting state, and reopen through the portal route that mints a fresh
+	// scoped token.
+	var RECOVERY_KEY = 'unity_editor_recovery_at';
+	var COUNT_KEY = 'unity_editor_recovery_count';
+	var LOCK_KEY = 'unity_editor_lock_recovered_at';
+	var OVERLAY_ID = 'unity-reconnect-overlay';
+	var STYLE_ID = 'unity-reconnect-style';
 
-		// One recovery attempt per tab per 30s, so a genuinely broken document
-		// cannot put the browser in a redirect loop.
+	function cleanUrl() {
 		try {
-			var key = 'unity_editor_recovery_at';
-			var last = parseInt(window.sessionStorage.getItem(key) || '0', 10);
-			if (Date.now() - last < 30000) target = '';
-			else window.sessionStorage.setItem(key, String(Date.now()));
+			if (unityCleanUrl && unityCleanUrl.charAt(0) === '/') return unityCleanUrl;
 		} catch (e) {}
+		return '';
+	}
 
-		if (target) {
-			window.location.replace(target);
+	function backUrl() {
+		try {
+			if (unityBackUrl) return unityResolveBackUrl();
+		} catch (e) {}
+		return '/';
+	}
+
+	function appendReadonly(url) {
+		return url + (url.indexOf('?') === -1 ? '?' : '&') + 'readonly=1';
+	}
+
+	function ensureOverlayStyles() {
+		if (document.getElementById(STYLE_ID)) return;
+		var style = document.createElement('style');
+		style.id = STYLE_ID;
+		style.textContent = [
+			'#' + OVERLAY_ID + '{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.55);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-card{min-width:280px;max-width:430px;background:#fff;border-radius:16px;padding:28px 32px;text-align:center;box-shadow:0 24px 60px rgba(15,23,42,.35);color:#0f172a;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-spinner{width:28px;height:28px;margin:0 auto 16px;border:3px solid #dbe3ef;border-top-color:#2563eb;border-radius:50%;animation:unity-spin .8s linear infinite;}',
+			'@keyframes unity-spin{to{transform:rotate(360deg)}}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-title{font-size:17px;font-weight:700;margin-bottom:6px;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-text{font-size:14px;line-height:1.5;color:#475569;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-actions{display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap;}',
+			'#' + OVERLAY_ID + ' button{border:0;border-radius:10px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;background:#2563eb;color:#fff;}',
+			'#' + OVERLAY_ID + ' button.secondary{background:#eef2f7;color:#0f172a;}',
+			'#' + OVERLAY_ID + ' button:hover{filter:brightness(.96);}'
+		].join('');
+		document.head.appendChild(style);
+	}
+
+	function overlayElement() {
+		ensureOverlayStyles();
+		var el = document.getElementById(OVERLAY_ID);
+		if (!el) {
+			el = document.createElement('div');
+			el.id = OVERLAY_ID;
+			document.body.appendChild(el);
+		}
+		return el;
+	}
+
+	function showReconnecting(message) {
+		var el = overlayElement();
+		el.innerHTML = '<div class="unity-reconnect-card">' +
+			'<div class="unity-reconnect-spinner"></div>' +
+			'<div class="unity-reconnect-title">Reconnecting\u2026</div>' +
+			'<div class="unity-reconnect-text">' + message + '</div>' +
+			'</div>';
+	}
+
+	function showRecoveryPanel(title, message, allowReadonly) {
+		var el = overlayElement();
+		el.innerHTML = '<div class="unity-reconnect-card">' +
+			'<div class="unity-reconnect-title">' + title + '</div>' +
+			'<div class="unity-reconnect-text">' + message + '</div>' +
+			'<div class="unity-reconnect-actions">' +
+			(allowReadonly ? '<button id="unity-open-readonly">Open read-only</button>' : '') +
+			'<button id="unity-reload"' + (allowReadonly ? ' class="secondary"' : '') + '>Reload</button>' +
+			'<button id="unity-back" class="secondary">Back to Drive</button>' +
+			'</div></div>';
+
+		var readonly = document.getElementById('unity-open-readonly');
+		if (readonly) {
+			readonly.onclick = function () {
+				var url = cleanUrl();
+				if (url) window.location.replace(appendReadonly(url));
+				else window.location.replace(backUrl());
+			};
+		}
+		var reload = document.getElementById('unity-reload');
+		if (reload) reload.onclick = function () { window.location.reload(); };
+		var back = document.getElementById('unity-back');
+		if (back) back.onclick = function () { window.location.replace(backUrl()); };
+	}
+
+	function recover(reason) {
+		var now = Date.now();
+		var last = 0;
+		var count = 0;
+		try {
+			last = parseInt(window.sessionStorage.getItem(RECOVERY_KEY) || '0', 10);
+			count = parseInt(window.sessionStorage.getItem(COUNT_KEY) || '0', 10);
+		} catch (e) {}
+		if (now - last > 10 * 60 * 1000) count = 0;
+
+		if (count >= 2) {
+			showRecoveryPanel(
+				'Still reconnecting',
+				'We could not restore the editor session automatically. Your last saved version is safe in Drive.',
+				reason === 'lock'
+			);
 			return;
 		}
+
 		try {
-			if (unityBackUrl) {
-				window.location.replace(unityResolveBackUrl());
-				return;
-			}
+			window.sessionStorage.setItem(RECOVERY_KEY, String(now));
+			window.sessionStorage.setItem(COUNT_KEY, String(count + 1));
 		} catch (e) {}
-		window.location.replace('/');
+
+		showReconnecting(
+			reason === 'lock'
+				? 'The document is busy in another session. Reopening\u2026'
+				: 'Your last saved version is safe. Reopening the editor\u2026'
+		);
+
+		// Give the overlay one paint before leaving the page.
+		window.setTimeout(function () {
+			var target = cleanUrl();
+			window.location.replace(target || backUrl());
+		}, 800);
+	}
+
+	function recoverLock() {
+		var now = Date.now();
+		var lastLock = 0;
+		try {
+			lastLock = parseInt(window.sessionStorage.getItem(LOCK_KEY) || '0', 10);
+		} catch (e) {}
+		if (now - lastLock < 5 * 60 * 1000) {
+			showRecoveryPanel(
+				'Document is open elsewhere',
+				'Another session is editing this document. Open it read-only to avoid conflicts.',
+				true
+			);
+			return;
+		}
+		try { window.sessionStorage.setItem(LOCK_KEY, String(now)); } catch (e) {}
+		recover('lock');
 	}
 
 	function checkAndFixErrorDialog() {
-		// Only inspect actual dialog containers. Scanning every div/p/span in a
-		// large document was a significant main-thread cost during editing.
-		var textNodes = document.querySelectorAll('.vex-content, .vex, .modal, .dialog, [role="dialog"], .cool-annotation, .jsdialog, .ui-dialog, .ui-dialog-content, .cool-dialog, .modal-dialog');
+		// Only inspect actual dialog/toast containers. Scanning every div/p/span
+		// in a large document was a significant main-thread cost during editing.
+		var textNodes = document.querySelectorAll(
+			'.vex-content, .vex, .modal, .dialog, [role="dialog"], .cool-annotation, .jsdialog, ' +
+			'.ui-dialog, .ui-dialog-content, .cool-dialog, .modal-dialog, .toast, .snackbar, .notification'
+		);
 		for (var i = 0; i < textNodes.length; i++) {
 			var node = textNodes[i];
 			var text = (node.textContent || '').trim();
-			if (
-				text.indexOf('Unauthorized WOPI host') !== -1 ||
-				text.indexOf('Failed to read document from storage') !== -1
-			) {
-				var modal = node.closest('.vex-content') || node.closest('.vex') || node.closest('.modal') || node.closest('[role="dialog"]') || node.closest('.jsdialog') || node.closest('.ui-dialog') || node.closest('.cool-dialog') || node;
-				if (modal) {
-					modal.remove();
-					setTimeout(unityRecoverToPortal, 300);
-					break;
-				}
+			if (!text) continue;
+
+			var isStorage = text.indexOf('Unauthorized WOPI host') !== -1 ||
+				text.indexOf('Failed to read document from storage') !== -1;
+			var isConnect = text.indexOf('we cannot connect to your document') !== -1;
+			var isLock = text.indexOf('could not be locked') !== -1 ||
+				text.indexOf('opened in read-only mode') !== -1;
+			var isSocket = text.indexOf('server has been disconnected') !== -1 ||
+				text.indexOf('Failed to establish socket connection') !== -1;
+
+			if (!isStorage && !isConnect && !isLock && !isSocket) continue;
+
+			var modal = node.closest('.vex-content') || node.closest('.vex') || node.closest('.modal') ||
+				node.closest('[role="dialog"]') || node.closest('.jsdialog') || node.closest('.ui-dialog') ||
+				node.closest('.cool-dialog') || node.closest('.toast') || node.closest('.snackbar') ||
+				node.closest('.notification') || node;
+			if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+
+			if (isSocket) {
+				// Collabora reconnects the WebSocket itself. Remove the toast and
+				// let it recover; the "cannot connect" dialog below is the
+				// fallback if the socket never comes back.
+				break;
 			}
+			if (isLock) {
+				recoverLock();
+				break;
+			}
+			recover(isStorage ? 'storage' : 'connect');
+			break;
 		}
 	}
-	// Storage errors surface during load / first save, so a five-minute window
-	// is plenty. Forever-polling cost ~1 querySelectorAll per second per tab.
+	// Storage/socket errors surface during load, reconnect and first save; a
+	// five-minute window is plenty. Forever-polling cost one querySelectorAll
+	// per 2 seconds per tab.
 	unityPoll(checkAndFixErrorDialog, 2000, 150);
 })();
 
