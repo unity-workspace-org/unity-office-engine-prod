@@ -23,7 +23,7 @@
 
 when:
   - event: [push, manual]
-    branch: main
+    branch: [main, staging]
 
 labels:
   office-engine-builder: "true"
@@ -102,6 +102,8 @@ steps:
     image: alpine/git:v2.54.1
     depends_on:
       - build-and-push
+    when:
+      - branch: main
     environment:
       GITHUB_USER:
         from_secret: ghcr_username
