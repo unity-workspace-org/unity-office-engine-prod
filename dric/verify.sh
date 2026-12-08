@@ -143,6 +143,25 @@ if [ "$pack_missing" -eq 0 ]; then
   echo "OK: all 37 Khmer pack fonts present"
 fi
 
+echo "-- pruned Latin fonts"
+PRUNE_LIST="$ROOT/dric/fonts-prune-latin.txt"
+if [ -f "$PRUNE_LIST" ]; then
+  prune_present=0
+  while IFS= read -r font; do
+    case "$font" in
+      ''|'#'*) continue ;;
+    esac
+    if [ -e "$FONT_DIR/$font" ]; then
+      echo "WARN: pruned font still present: $font"
+      fail=1
+      prune_present=1
+    fi
+  done < "$PRUNE_LIST"
+  if [ "$prune_present" -eq 0 ]; then
+    echo "OK: Latin prune list applied"
+  fi
+fi
+
 echo "-- branding parity"
 if [ -f "$BRAND" ]; then
   for marker in 'window.webserver' 'FONT_ALIASES' 'installShapeClipboardFix' 'installPasteImageDownscale' 'installInsertGraphicDownscale'; do

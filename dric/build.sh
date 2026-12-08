@@ -165,6 +165,22 @@ PY
   mkdir -p "$INSTDIR/etc/fonts/conf.d"
   cp "$ROOT/fonts/99-unity-office-khmer.conf" "$INSTDIR/etc/fonts/conf.d/"
 
+  # Remove unused Latin/English families inherited from the base image. Khmer
+  # fonts are never listed here. Keep the list source-controlled so every
+  # build produces the same pruned set.
+  note "pruning unused Latin fonts"
+  PRUNE_LIST="$ROOT/dric/fonts-prune-latin.txt"
+  if [ -f "$PRUNE_LIST" ]; then
+    while IFS= read -r font; do
+      case "$font" in
+        ''|'#'*) continue ;;
+      esac
+      rm -f "$FONT_DIR/$font"
+    done < "$PRUNE_LIST"
+    # Drop stale fontconfig caches so the jail rescans the pruned directory.
+    rm -f "$INSTDIR"/var/cache/fontconfig/*.cache-* 2>/dev/null || true
+  fi
+
   note "installing runtime coolwsd config"
   install -D "$ROOT/dric/coolwsd/coolwsd.xml" "$INSTDIR/etc/coolwsd/coolwsd.xml"
   install -D "$ROOT/dric/coolwsd/coolkitconfig.xcu" "$INSTDIR/etc/coolwsd/coolkitconfig.xcu"

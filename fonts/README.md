@@ -47,6 +47,21 @@ These are the legacy/display Khmer families previously uploaded to the WOPI
   (file also declares Khmer Element), Khmer M1, Khmer M2, Khmer MEF1,
   Khmer MEF2, Kh Metal Chrieng, Kh Bokor, Kh Dangrek, Kantumruy Pro
 
+## Pruned base fonts
+
+Collabora's base image ships extra Latin/English families that the office does
+not use. `dric/build.sh` removes the files listed in
+`dric/fonts-prune-latin.txt` from the staged font directory:
+
+- decorative/template faces: Agdasima, Bacasime Antique, Belanosima, Caprasimo,
+  Karla, Lugrasimo, Lumanosimo, Lunasima, Miriam Libre, Rubik;
+- Gentium Basic / Gentium Book Basic;
+- Linux Libertine / Linux Biolinum.
+
+No Khmer font is listed in the prune file. The list is applied after this
+directory is copied into the staging tree, so every build produces the same
+font set. `dric/verify.sh` fails if a pruned file is still present.
+
 ## Adding a font
 
 1. Put the file in this directory.
