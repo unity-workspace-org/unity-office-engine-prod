@@ -2373,7 +2373,7 @@ window.addEventListener('message', function(e) {
 			var text = (node.textContent || '').trim();
 			if (!text) continue;
 
-			var isStorage = text.indexOf('Unauthorized WOPI host') !== -1 ||
+			var isStorage = /unauthori[sz]ed wopi host/i.test(text) ||
 				text.indexOf('Failed to read document from storage') !== -1;
 			var isConnect = text.indexOf('we cannot connect to your document') !== -1;
 			var isLock = text.indexOf('could not be locked') !== -1 ||
