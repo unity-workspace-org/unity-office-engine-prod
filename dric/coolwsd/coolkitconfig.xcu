@@ -57,6 +57,17 @@
 <item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="LATIN_SPREADSHEET" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Calibri;Carlito;Liberation Sans;Albany AMT;Albany;Arial;Noto Sans;Arimo;Nimbus Sans L;DejaVu Sans;Helvetica;Lucida;Geneva;Helmet;Arial;Noto Sans Unicode MS;Lucida Sans Unicode;Tahoma;SansSerif</value></prop></item>
 <item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="LATIN_TEXT" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Calibri;Carlito;Liberation Sans;Albany AMT;Albany;Arial;Noto Sans;Arimo;Nimbus Sans L;DejaVu Sans;Helvetica;Lucida;Geneva;Helmet;Arial;Noto Sans Unicode MS;Lucida Sans Unicode;Tahoma;SansSerif</value></prop></item>
 
+<!-- Khmer is a complex-script (CTL) language in OOXML, so header/footer text
+     that only inherits the theme is resolved through the CTL lists, not the
+     LATIN_* ones. The stock list (Tahoma;Lucidasans;Lucida Sans;Arial Unicode
+     MS) has no Khmer face, which left theme-driven header/footer text without
+     a font. Keep Khmer Digital first. -->
+<item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="CTL_HEADING" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Tahoma;Lucidasans;Lucida Sans;Arial Unicode MS</value></prop></item>
+<item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="CTL_PRESENTATION" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Tahoma;Lucidasans;Lucida Sans;Arial Unicode MS</value></prop></item>
+<item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="CTL_SPREADSHEET" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Tahoma;Lucidasans;Lucida Sans;Arial Unicode MS</value></prop></item>
+<item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="CTL_TEXT" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Tahoma;Lucidasans;Lucida Sans;Arial Unicode MS</value></prop></item>
+<item oor:path="/org.openoffice.VCL/DefaultFonts/org.openoffice.VCL:LocalizedDefaultFonts['en']"><prop oor:name="CTL_DISPLAY" oor:op="fuse" oor:type="xs:string"><value>Khmer Digital;Tahoma;Lucidasans;Lucida Sans;Arial Unicode MS</value></prop></item>
+
 <item oor:path="/org.openoffice.Office.Linguistic/ServiceManager/GrammarCheckerList"><prop oor:name="en-US" oor:op="fuse" oor:type="oor:string-list"><value><it>org.openoffice.lingu.LanguageToolGrammarChecker</it></value></prop></item>
 <item oor:path="/org.openoffice.Office.Linguistic/ServiceManager/GrammarCheckerList"><prop oor:name="en-GB" oor:op="fuse" oor:type="oor:string-list"><value><it>org.openoffice.lingu.LanguageToolGrammarChecker</it></value></prop></item>
 <item oor:path="/org.openoffice.Office.Linguistic/ServiceManager/GrammarCheckerList"><prop oor:name="en-CA" oor:op="fuse" oor:type="oor:string-list"><value><it>org.openoffice.lingu.LanguageToolGrammarChecker</it></value></prop></item>

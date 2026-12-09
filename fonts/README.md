@@ -21,11 +21,37 @@ no longer the source of truth for these families.
 | Siemreap | `Siemreap.ttf` |
 | Tacteing | `TacteingA.ttf` |
 
-`99-unity-office-khmer.conf` aliases `Khmer OS Muol`/`Khmer OS Battambang` and
-routes Arial, Calibri, Cambria, Times New Roman, Open Sans, Trebuchet MS,
-Caveat, Economica, Caprasimo, `sans-serif`, `serif` and `monospace` to Khmer
-Digital. `fc_local.conf` adds the stock metric aliases (Calibri→Carlito,
-Cambria→Caladea, Arial→Liberation Sans, …).
+`99-unity-office-khmer.conf` aliases `Khmer OS Muol` to the shipped `Moul` face
+and routes Arial, Calibri, Cambria, Times New Roman, Open Sans, Trebuchet MS,
+Caveat, Economica and Caprasimo to Khmer Digital. The generic families
+(`sans-serif`, `serif`, `monospace`) are deliberately **not** overridden —
+a strong `prefer` there would shadow every installed metric alias and turn all
+Latin text into Khmer Digital. `fc_local.conf` keeps the stock metric aliases
+(Calibri→Carlito, Cambria→Caladea, Arial→Liberation Sans, …) plus the same
+missing-family list. Families that are commonly used in Cambodian documents but
+are not shipped (`Khmer OS System`, `Khmer OS Content`, `Khmer OS Battambang`,
+`Limon S1`, `Limon S2`) are routed to Khmer Digital so they still render when a
+file could not be rewritten.
+
+`Khmer.ttf` is **not** in the WOPI `platformFonts` allowlist. It is family
+"Khmer", but the file has 125 glyphs, no GSUB and no Khmer codepoints (legacy
+Latin encoding), so allow-listing it made documents using it render with a
+font that cannot draw Khmer.
+
+### Theme-driven runs
+
+Word stores header/footer and default text as `<w:rFonts w:asciiTheme="…"
+w:cstheme="minorBidi"/>` with no family name, and Office ships
+`<a:cs typeface=""/>` in the theme. Those runs have nothing for the WOPI
+sanitizer to rewrite, so they used to fall through to the engine's CTL default
+font list. `sanitize.go` now fills the empty `<a:cs>` slot with Khmer Digital
+and, when a package has no theme part at all, pins every theme reference on the
+run itself. Installed families are never touched.
+
+`dric/coolwsd/coolkitconfig.xcu` sets `CTL_TEXT`/`CTL_HEADING`/
+`CTL_PRESENTATION`/`CTL_SPREADSHEET`/`CTL_DISPLAY` to Khmer Digital first.
+Khmer is complex-script text, so those lists — not `LATIN_*` — resolve
+header/footer and other font-less private runs.
 
 ## Khmer pack (37 families)
 
