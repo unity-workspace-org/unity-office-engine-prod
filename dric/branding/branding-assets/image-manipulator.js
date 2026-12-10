@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip8';
+	var VERSION = '20261210-manip9';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -43,6 +43,7 @@
 		drag: null,
 		preview: null,
 		previewHasImage: false,
+		seedKey: '',
 		lastKey: '',
 		aspectMemory: {},
 		hiddenSubs: []
@@ -464,7 +465,11 @@
 	// graphics. Take a snapshot of the rendered page canvas clipped to the
 	// picture polygon, so the live preview still shows the picture itself.
 	function seedPreviewSvg(g) {
-		if (svgReady(g)) return true;
+		var key = [
+			g.gs && g.gs.extraInfo && g.gs.extraInfo.id,
+			g.angle, g.b.v1X, g.b.v1Y, g.b.v2X, g.b.v3Y, g.width, g.height
+		].join(',');
+		if (state.seedKey === key && svgReady(g)) return true;
 		var s = g && g.s;
 		var svg = s && s.sectionProperties && s.sectionProperties.svg;
 		var source = document.getElementById('document-canvas');
@@ -514,6 +519,7 @@
 		svg.style.height = H + 'px';
 		svg.style.left = b.v1X + 'px';
 		svg.style.top = b.v1Y + 'px';
+		state.seedKey = key;
 		return true;
 	}
 
