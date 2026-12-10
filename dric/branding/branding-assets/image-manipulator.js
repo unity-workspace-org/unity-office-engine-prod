@@ -15,16 +15,18 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-pro';
+	var VERSION = '20261210-manip2';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
 	var ROTATE_ID = 'unity-image-manipulator-rotate';
 	var ANGLE_ID = 'unity-image-manipulator-angle';
+	var MOVE_ID = 'unity-image-manipulator-move';
 	var STYLE_ID = 'unity-image-manipulator-style';
 	var HANDLE_SIZE = 11;
 	var ROTATE_SIZE = 28;
 	var ROTATE_GAP = 26;
+	var MOVE_SIZE = 24;
 	var MIN_SIZE = 12;
 
 	var state = {
@@ -35,6 +37,7 @@
 		shadowCtx: null,
 		handles: [],
 		rotate: null,
+		move: null,
 		angle: null,
 		section: null,
 		drag: null,
@@ -113,6 +116,9 @@
 			'#' + ROTATE_ID + '{position:absolute;width:' + ROTATE_SIZE + 'px;height:' + ROTATE_SIZE + 'px;box-sizing:border-box;border-radius:50%;background:#fff;border:1.5px solid #1a73e8;box-shadow:0 2px 5px rgba(15,23,42,.24);transform:translate(-50%,-50%);pointer-events:auto;touch-action:none;cursor:grab;z-index:1210;display:flex;align-items:center;justify-content:center;color:#1a73e8;}',
 			'#' + ROTATE_ID + ':active{cursor:grabbing;}',
 			'#' + ROTATE_ID + ' svg{width:16px;height:16px;display:block;pointer-events:none;}',
+			'#' + MOVE_ID + '{position:absolute;width:' + MOVE_SIZE + 'px;height:' + MOVE_SIZE + 'px;box-sizing:border-box;border-radius:50%;background:rgba(255,255,255,.82);border:1px solid rgba(26,115,232,.5);box-shadow:0 1px 3px rgba(15,23,42,.2);transform:translate(-50%,-50%);pointer-events:auto;touch-action:none;cursor:move;z-index:1209;display:flex;align-items:center;justify-content:center;color:#1a73e8;opacity:.6;transition:opacity .12s ease;}',
+			'#' + MOVE_ID + ':hover,#' + MOVE_ID + ':active{opacity:1;}',
+			'#' + MOVE_ID + ' svg{width:14px;height:14px;display:block;pointer-events:none;}',
 			'#' + ANGLE_ID + '{position:absolute;transform:translate(-50%,-50%);font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1a73e8;background:rgba(255,255,255,.94);border:1px solid rgba(26,115,232,.24);border-radius:5px;padding:2px 5px;white-space:nowrap;pointer-events:none;z-index:1211;box-shadow:0 1px 2px rgba(15,23,42,.12);}',
 			'#' + ROOT_ID + ' [hidden]{display:none!important;}'
 		].join('\n');
@@ -166,6 +172,19 @@
 		rotate.addEventListener('pointerdown', function (event) { startDrag(event, 0); });
 		root.appendChild(rotate);
 		state.rotate = rotate;
+		var move = document.createElement('div');
+		move.id = MOVE_ID;
+		move.setAttribute('role', 'button');
+		move.setAttribute('tabindex', '-1');
+		move.setAttribute('aria-label', 'Move image');
+		move.innerHTML =
+			'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+			'<path d="M12 3v18M3 12h18"></path>' +
+			'<path d="M8 7l4-4 4 4M8 17l4 4 4-4M7 8l-4 4 4 4M17 8l4 4-4 4"></path>' +
+			'</svg>';
+		move.addEventListener('pointerdown', function (event) { startDrag(event, -1); });
+		root.appendChild(move);
+		state.move = move;
 		var angle = document.createElement('div');
 		angle.id = ANGLE_ID;
 		root.appendChild(angle);
@@ -205,14 +224,16 @@
 		var H = b.v3Y - b.v1Y;
 		if (!(W > 0) || !(H > 0)) return null;
 		var angle = Number(gs.selectionAngle || 0) / 100;
-		var rad = angle * Math.PI / 180;
+		// Core angles are counter-clockwise; the canvas Y axis points down, so
+		// the on-screen rotation is the negative of the core angle.
+		var rad = -angle * Math.PI / 180;
 		var c = Math.abs(Math.cos(rad));
 		var sn = Math.abs(Math.sin(rad));
 		var denom = c * c - sn * sn;
 		var id = gs.extraInfo && gs.extraInfo.id;
 		var aspect = readAspect(id);
-		var width = W;
-		var height = H;
+		var width = 0;
+		var height = 0;
 		if (aspect > 0) {
 			var hFromW = W / (aspect * c + sn);
 			var hFromH = H / (aspect * sn + c);
@@ -227,6 +248,9 @@
 				writeAspect(id, dw / dh);
 			}
 		}
+		// Without a cached aspect, an angle near 45 degrees makes the unrotated
+		// size unknowable from the bounding box. Leave the native handles in
+		// place rather than drawing a frame that does not hug the image.
 		if (!(width > 0) || !(height > 0)) return null;
 		var center = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
 		return makeGeometry(s, gs, center, width, height, angle, rad, b);
@@ -246,7 +270,8 @@
 			local(0, -hh), local(hw, 0), local(0, hh), local(-hw, 0)
 		];
 		var topMid = local(0, -hh);
-		var up = { x: -sin, y: -cos };
+		// local(0, -1) rotated into screen space.
+		var up = { x: sin, y: -cos };
 		var rotPoint = { x: topMid.x + up.x * ROTATE_GAP, y: topMid.y + up.y * ROTATE_GAP };
 		return {
 			s: s,
@@ -294,16 +319,22 @@
 			var sctx = resizeCanvas(state.shadow, host);
 			sctx.clearRect(0, 0, state.shadow.width, state.shadow.height);
 			sctx.save();
-			sctx.translate(6, 9);
+			sctx.translate(5, 8);
 			sctx.beginPath();
 			sctx.moveTo(corners[0].x, corners[0].y);
 			sctx.lineTo(corners[1].x, corners[1].y);
 			sctx.lineTo(corners[2].x, corners[2].y);
 			sctx.lineTo(corners[3].x, corners[3].y);
 			sctx.closePath();
-			sctx.fillStyle = 'rgba(15,23,42,.16)';
-			sctx.shadowColor = 'rgba(15,23,42,.24)';
-			sctx.shadowBlur = 10;
+			sctx.fillStyle = 'rgba(15,23,42,.2)';
+			sctx.shadowColor = 'rgba(15,23,42,.28)';
+			sctx.shadowBlur = 12;
+			sctx.fill();
+			// The overlay sits above the page canvas, so carve the interior back
+			// out and keep only the soft halo around the image edges.
+			sctx.globalCompositeOperation = 'destination-out';
+			sctx.shadowColor = 'rgba(0,0,0,0)';
+			sctx.shadowBlur = 0;
 			sctx.fill();
 			sctx.restore();
 		} else if (state.shadow && state.shadowCtx) {
@@ -342,6 +373,7 @@
 			positionElement(state.handles[i].el, points[index], false);
 		}
 		positionElement(state.rotate, g.rotPoint, false);
+		positionElement(state.move, g.center, false);
 		var outward = g.up;
 		positionElement(state.angle, { x: g.rotPoint.x + outward.x * 22 + 8, y: g.rotPoint.y + outward.y * 22 - 4 }, false);
 		state.angle.textContent = norm360(g.angle).toFixed(1) + '\u00b0';
@@ -354,12 +386,9 @@
 		if (!subs) return;
 		for (var i = 0; i < subs.length; i++) {
 			var sub = subs[i];
-			if (!sub || !sub.context || !sub.context.canvas) continue;
-			var canvas = sub.context.canvas;
-			if (canvas.style.display !== 'none') {
-				canvas.__unityOldDisplay = canvas.style.display;
-				canvas.style.display = 'none';
-			}
+			if (!sub) continue;
+			if (typeof sub.setShowSection === 'function') sub.setShowSection(false);
+			sub.interactable = false;
 		}
 	}
 	function restoreNative(s) {
@@ -368,9 +397,9 @@
 		if (!subs) return;
 		for (var i = 0; i < subs.length; i++) {
 			var sub = subs[i];
-			if (!sub || !sub.context || !sub.context.canvas) continue;
-			var canvas = sub.context.canvas;
-			if (canvas.style.display === 'none') canvas.style.display = canvas.__unityOldDisplay || '';
+			if (!sub) continue;
+			if (typeof sub.setShowSection === 'function') sub.setShowSection(true);
+			sub.interactable = true;
 		}
 	}
 
@@ -392,8 +421,10 @@
 		if (deltaDeg !== null && deltaDeg !== undefined) {
 			var rotChild = svg.children && svg.children[0];
 			if (rotChild) rotChild.style.transform = '';
+			svg.style.opacity = '0.7';
 			svg.style.transform = 'rotate(' + deltaDeg + 'deg)';
 		} else if (scaleX) {
+			svg.style.transform = '';
 			var child = svg.children && svg.children[0];
 			if (child) {
 				var dpi = app() && app().dpiScale ? app().dpiScale : 1;
@@ -401,6 +432,19 @@
 				child.style.transform = 'translate(' + (dx / dpi) + 'px,' + (dy / dpi) + 'px) rotate(' + (-g.rad) + 'rad) scale(' + scaleX + ',' + scaleY + ') rotate(' + g.rad + 'rad)';
 			}
 		}
+	}
+	function showSvgMove(g, dx, dy) {
+		var s = g && g.s;
+		if (!s || !s.sectionProperties || !s.sectionProperties.svg) return;
+		var svg = s.sectionProperties.svg;
+		try { if (typeof s.showSVG === 'function') s.showSVG(); } catch (e) {}
+		svg.style.display = '';
+		svg.style.opacity = '0.8';
+		svg.style.pointerEvents = 'none';
+		svg.style.zIndex = '1206';
+		svg.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+		var child = svg.children && svg.children[0];
+		if (child) child.style.transform = '';
 	}
 	function hideSvg(g) {
 		var s = g && g.s;
@@ -449,6 +493,7 @@
 		window.addEventListener('pointerup', onPointerUp, { passive: false });
 		window.addEventListener('pointercancel', onPointerUp, { passive: false });
 		if (kind === 0) showSvg(g, 0, null, null, 0, 0);
+		else if (kind === -1) showSvgMove(g, 0, 0);
 		else showSvg(g, null, 1, 1, 0, 0);
 	}
 
@@ -458,12 +503,23 @@
 		event.preventDefault();
 		var g = drag.g;
 		var p = hostPoint(event);
+		if (drag.kind === -1) {
+			var mx = p.x - drag.start.x;
+			var my = p.y - drag.start.y;
+			var moved = makeGeometry(g.s, g.gs, { x: g.center.x + mx, y: g.center.y + my }, g.width, g.height, g.angle, g.rad, g.b);
+			drag.preview = moved;
+			state.preview = moved;
+			showSvgMove(g, mx, my);
+			layout(moved);
+			return;
+		}
 		if (drag.kind === 0) {
 			var cur = Math.atan2(p.y - g.center.y, p.x - g.center.x);
 			var delta = normDeg((cur - drag.startAngle) * 180 / Math.PI);
 			drag.deltaDeg = delta;
-			var angle = norm360(g.angle + delta);
-			var rad = angle * Math.PI / 180;
+			// Dragging clockwise lowers the core angle.
+			var angle = norm360(g.angle - delta);
+			var rad = -angle * Math.PI / 180;
 			var preview = makeGeometry(g.s, g.gs, g.center, g.width, g.height, angle, rad, g.b);
 			drag.preview = preview;
 			state.preview = preview;
@@ -533,19 +589,16 @@
 		var r = g.gs && g.gs.rectangle;
 		var b = g.b;
 		if (!r || !b) return { x: point.x * (app().pixelsToTwips || 1), y: point.y * (app().pixelsToTwips || 1) };
-		var cx = (r.x1 + r.x2) / 2;
-		var cy = (r.y1 + r.y2) / 2;
-		var pxW = b.v2X - b.v1X;
-		var pxH = b.v3Y - b.v1Y;
-		var scale = (((r.x2 - r.x1) / pxW) + ((r.y2 - r.y1) / pxH)) / 2;
-		var originalCenter = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
-		var centerOffset = rot(g.center.x - originalCenter.x, g.center.y - originalCenter.y, g.rad);
-		var dx = point.x - g.center.x;
-		var dy = point.y - g.center.y;
-		var rotated = rot(dx, dy, g.rad);
+		var screenCenter = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
+		var rectCenter = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
+		var scaleX = (r.x2 - r.x1) / (b.v2X - b.v1X);
+		var scaleY = (r.y2 - r.y1) / (b.v3Y - b.v1Y);
+		var scale = (scaleX + scaleY) / 2;
+		// Screen and core coordinates share the same axes, so a view-space
+		// delta around the selection center maps by a plain scale factor.
 		return {
-			x: Math.round(cx + (centerOffset.x + rotated.x) * scale),
-			y: Math.round(cy + (centerOffset.y + rotated.y) * scale)
+			x: Math.round(rectCenter.x + (point.x - screenCenter.x) * scale),
+			y: Math.round(rectCenter.y + (point.y - screenCenter.y) * scale)
 		};
 	}
 
@@ -568,6 +621,18 @@
 				TransformRotationDeltaAngle: { type: 'long', value: Math.round(-delta * 100) },
 				TransformRotationX: { type: 'long', value: center[0] },
 				TransformRotationY: { type: 'long', value: center[1] }
+			});
+		} else if (drag.kind === -1) {
+			var b = drag.g.b;
+			var startCenter = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
+			var screenTopLeft = {
+				x: b.v1X + (preview.center.x - startCenter.x),
+				y: b.v1Y + (preview.center.y - startCenter.y)
+			};
+			var pos = pointsToTwips(drag.g, screenTopLeft);
+			app().map.sendUnoCommand('.uno:TransformDialog', {
+				TransformPosX: { type: 'long', value: pos.x },
+				TransformPosY: { type: 'long', value: pos.y }
 			});
 		} else {
 			var unit = { 1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0], 5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1] }[drag.kind];
