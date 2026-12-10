@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip3';
+	var VERSION = '20261210-manip4';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -218,8 +218,18 @@
 		var s = section();
 		var gs = graphic();
 		if (!s || !gs || !gs.hasActiveSelection() || !isImage(gs) || !editable()) return null;
-		var b = s.boundingRectangle;
-		if (!b || !isFinite(b.v1X) || !isFinite(b.v2X) || !isFinite(b.v3Y)) return null;
+		var raw = s.boundingRectangle;
+		if (!raw || !isFinite(raw.v1X) || !isFinite(raw.v2X) || !isFinite(raw.v3Y)) return null;
+		// Section geometry is in core pixels; the overlay is positioned in CSS
+		// pixels. Normalise once so handles, frame and pointer math share a
+		// single coordinate system on Retina displays (dpiScale 2).
+		var dpi = Number(app().dpiScale) || 1;
+		var b = {
+			v1X: raw.v1X / dpi,
+			v1Y: raw.v1Y / dpi,
+			v2X: raw.v2X / dpi,
+			v3Y: raw.v3Y / dpi
+		};
 		var W = b.v2X - b.v1X;
 		var H = b.v3Y - b.v1Y;
 		if (!(W > 0) || !(H > 0)) return null;
