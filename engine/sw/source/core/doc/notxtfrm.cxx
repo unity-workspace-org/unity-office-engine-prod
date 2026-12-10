@@ -308,6 +308,13 @@ void SwNoTextFrame::PaintSwFrame(vcl::RenderContext& rRenderContext, SwRect cons
     SwRect aNormal( getFrameArea().Pos() + getFramePrintArea().Pos(), getFramePrintArea().SSize() );
     aNormal.Justify(); // Normalized rectangle for the comparisons
 
+    // A rotated picture is laid out in its transformed bounding box. Clipping
+    // it to the unrotated print rectangle would cut off the rotated corners;
+    // use the full transformed frame area instead. The picture itself is still
+    // painted at its original size by the frame transformation.
+    if ( bRotatedFrame )
+        aNormal = aGrfArea;
+
     if( aPaintArea.Overlaps( aNormal ) )
     {
         // Calculate the four to-be-deleted rectangles
