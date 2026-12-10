@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip5';
+	var VERSION = '20261210-manip6';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -328,6 +328,24 @@
 		if (preview && state.shadow && state.shadowCtx) {
 			var sctx = resizeCanvas(state.shadow, host);
 			sctx.clearRect(0, 0, state.shadow.width, state.shadow.height);
+			// The live SVG ghost sits above the page canvas, but the original
+			// picture is still painted below it. Cover the shape's previous
+			// position with the page background so the preview reads as the
+			// image itself rotating, scaling or moving, not as a double image.
+			var old = state.drag && state.drag.g ? state.drag.g.corners : corners;
+			sctx.save();
+			sctx.beginPath();
+			sctx.moveTo(old[0].x, old[0].y);
+			sctx.lineTo(old[1].x, old[1].y);
+			sctx.lineTo(old[2].x, old[2].y);
+			sctx.lineTo(old[3].x, old[3].y);
+			sctx.closePath();
+			sctx.fillStyle = '#fff';
+			sctx.strokeStyle = '#fff';
+			sctx.lineWidth = 3;
+			sctx.fill();
+			sctx.stroke();
+			sctx.restore();
 			sctx.save();
 			sctx.translate(5, 8);
 			sctx.beginPath();
@@ -431,7 +449,7 @@
 		if (deltaDeg !== null && deltaDeg !== undefined) {
 			var rotChild = svg.children && svg.children[0];
 			if (rotChild) rotChild.style.transform = '';
-			svg.style.opacity = '0.7';
+			svg.style.opacity = '1';
 			svg.style.transform = 'rotate(' + deltaDeg + 'deg)';
 		} else if (scaleX) {
 			svg.style.transform = '';
@@ -449,7 +467,7 @@
 		var svg = s.sectionProperties.svg;
 		try { if (typeof s.showSVG === 'function') s.showSVG(); } catch (e) {}
 		svg.style.display = '';
-		svg.style.opacity = '0.8';
+		svg.style.opacity = '1';
 		svg.style.pointerEvents = 'none';
 		svg.style.zIndex = '1206';
 		svg.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
