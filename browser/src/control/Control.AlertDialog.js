@@ -28,7 +28,9 @@ window.L.Control.AlertDialog = window.L.Control.extend({
 			    typeof window.UnityOffice.handleEditorError === 'function' &&
 			    window.UnityOffice.handleEditorError(e) === true)
 				return;
-		} catch (err) {}
+		} catch (err) {
+			// Ignore shell errors and let Collabora show its normal dialog.
+		}
 
 		if (!this._map._fatal &&
 		    e.cmd !== 'notasync' &&
