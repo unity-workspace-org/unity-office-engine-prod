@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip6';
+	var VERSION = '20261210-manip7';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -56,7 +56,10 @@
 	}
 	function isImage(gs) {
 		var e = gs && gs.extraInfo;
-		return !!(e && (e.graphicExtension || e.isWriterGraphic));
+		if (!e || e.isDiagram || e.isMathObject) return false;
+		var ext = String(e.graphicExtension || '').toLowerCase();
+		if (ext) return ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'tif', 'tiff'].indexOf(ext) >= 0;
+		return String(e.mimeType || '').indexOf('image/') === 0;
 	}
 	function editable() {
 		var map = app() && app().map;
@@ -66,7 +69,13 @@
 		return true;
 	}
 	function docHash() {
+		// The URL carries a short-lived access token; key the aspect cache by
+		// the stable WOPI file id instead so it survives reloads and sessions.
 		var text = String(window.location.search || '');
+		try {
+			var wopi = new URL(window.location.href).searchParams.get('WOPISrc') || '';
+			if (wopi) text = wopi.split('?')[0];
+		} catch (e) {}
 		var hash = 0;
 		for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
 		return (hash >>> 0).toString(36);
@@ -358,11 +367,19 @@
 			sctx.shadowColor = 'rgba(15,23,42,.28)';
 			sctx.shadowBlur = 12;
 			sctx.fill();
-			// The overlay sits above the page canvas, so carve the interior back
-			// out and keep only the soft halo around the image edges.
-			sctx.globalCompositeOperation = 'destination-out';
-			sctx.shadowColor = 'rgba(0,0,0,0)';
-			sctx.shadowBlur = 0;
+			sctx.restore();
+			// Repaint the live shape's interior with the page background. The
+			// SVG ghost sits above this canvas and supplies the picture itself;
+			// this keeps the old picture covered and leaves only the soft halo
+			// outside the new edges.
+			sctx.save();
+			sctx.beginPath();
+			sctx.moveTo(corners[0].x, corners[0].y);
+			sctx.lineTo(corners[1].x, corners[1].y);
+			sctx.lineTo(corners[2].x, corners[2].y);
+			sctx.lineTo(corners[3].x, corners[3].y);
+			sctx.closePath();
+			sctx.fillStyle = '#fff';
 			sctx.fill();
 			sctx.restore();
 		} else if (state.shadow && state.shadowCtx) {
