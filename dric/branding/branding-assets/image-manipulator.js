@@ -1,0 +1,623 @@
+/* (C) Unity Office 2026, All Rights Reserved */
+/*
+ * Professional image manipulation for the office editor.
+ *
+ * Draws a Google-Docs-style selection frame, eight circular resize handles, a
+ * rotation handle with connector and angle label, and a live shadow preview.
+ * Pointer drags update the overlay immediately; the core command is sent once
+ * on pointerup, so each gesture is one undo step.
+ *
+ * Native handles are hidden for pictures only. On pointerup the core applies
+ * the transform and the normal graphic-selection message refreshes the frame.
+ */
+(function () {
+	'use strict';
+	if (window.__UNITY_IMAGE_MANIPULATOR) return;
+	window.__UNITY_IMAGE_MANIPULATOR = true;
+
+	var VERSION = '20261210-pro';
+	var ROOT_ID = 'unity-image-manipulator';
+	var FRAME_ID = 'unity-image-manipulator-frame';
+	var SHADOW_ID = 'unity-image-manipulator-shadow';
+	var ROTATE_ID = 'unity-image-manipulator-rotate';
+	var ANGLE_ID = 'unity-image-manipulator-angle';
+	var STYLE_ID = 'unity-image-manipulator-style';
+	var HANDLE_SIZE = 11;
+	var ROTATE_SIZE = 28;
+	var ROTATE_GAP = 26;
+	var MIN_SIZE = 12;
+
+	var state = {
+		root: null,
+		frame: null,
+		frameCtx: null,
+		shadow: null,
+		shadowCtx: null,
+		handles: [],
+		rotate: null,
+		angle: null,
+		section: null,
+		drag: null,
+		preview: null,
+		lastKey: '',
+		aspectMemory: {},
+		hiddenSubs: []
+	};
+
+	function app() { return window.app; }
+	function graphic() { return app() && app().definitions && app().definitions.graphicSelection; }
+	function section() {
+		var a = app();
+		if (!a || !a.sectionContainer || !a.CSections || !a.CSections.ShapeHandlesSection) return null;
+		return a.sectionContainer.getSectionWithName(a.CSections.ShapeHandlesSection.name);
+	}
+	function isImage(gs) {
+		var e = gs && gs.extraInfo;
+		return !!(e && (e.graphicExtension || e.isWriterGraphic));
+	}
+	function editable() {
+		var map = app() && app().map;
+		if (!map) return false;
+		if (typeof map.isEditMode === 'function' && !map.isEditMode()) return false;
+		if (app() && typeof app().isReadOnly === 'function' && app().isReadOnly()) return false;
+		return true;
+	}
+	function docHash() {
+		var text = String(window.location.search || '');
+		var hash = 0;
+		for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+		return (hash >>> 0).toString(36);
+	}
+	function aspectKey(id) { return 'unity-img-aspect:' + docHash() + ':' + id; }
+	function readAspect(id) {
+		if (!id) return 0;
+		if (Object.prototype.hasOwnProperty.call(state.aspectMemory, id)) return state.aspectMemory[id];
+		try {
+			var value = Number(window.localStorage.getItem(aspectKey(id))) || 0;
+			state.aspectMemory[id] = value;
+			return value;
+		} catch (e) { return 0; }
+	}
+	function writeAspect(id, ratio) {
+		if (!id || !(ratio > 0)) return;
+		state.aspectMemory[id] = ratio;
+		try { window.localStorage.setItem(aspectKey(id), String(ratio)); } catch (e) {}
+	}
+	function rot(x, y, rad) {
+		var c = Math.cos(rad), s = Math.sin(rad);
+		return { x: x * c - y * s, y: x * s + y * c };
+	}
+	function normDeg(value) {
+		value = Number(value) || 0;
+		while (value > 180) value -= 360;
+		while (value < -180) value += 360;
+		return value;
+	}
+	function norm360(value) {
+		value = Number(value) || 0;
+		while (value < 0) value += 360;
+		while (value >= 360) value -= 360;
+		return value;
+	}
+
+	function ensureStyles() {
+		if (document.getElementById(STYLE_ID)) return;
+		var style = document.createElement('style');
+		style.id = STYLE_ID;
+		style.textContent = [
+			'#' + ROOT_ID + '{position:absolute;inset:0;z-index:1208;pointer-events:none;overflow:visible;}',
+			'#' + FRAME_ID + '{position:absolute;inset:0;width:100%;height:100%;z-index:1207;pointer-events:none;}',
+			'#' + SHADOW_ID + '{position:absolute;inset:0;width:100%;height:100%;z-index:1204;pointer-events:none;}',
+			'#' + ROOT_ID + ' .uim-handle{position:absolute;width:' + HANDLE_SIZE + 'px;height:' + HANDLE_SIZE + 'px;box-sizing:border-box;border-radius:50%;background:#fff;border:1.5px solid #1a73e8;box-shadow:0 1px 3px rgba(15,23,42,.28);transform:translate(-50%,-50%);pointer-events:auto;touch-action:none;cursor:pointer;z-index:1209;}',
+			'#' + ROOT_ID + ' .uim-handle::after{content:"";position:absolute;left:50%;top:50%;width:3px;height:3px;border-radius:50%;background:#1a73e8;transform:translate(-50%,-50%);}',
+			'#' + ROTATE_ID + '{position:absolute;width:' + ROTATE_SIZE + 'px;height:' + ROTATE_SIZE + 'px;box-sizing:border-box;border-radius:50%;background:#fff;border:1.5px solid #1a73e8;box-shadow:0 2px 5px rgba(15,23,42,.24);transform:translate(-50%,-50%);pointer-events:auto;touch-action:none;cursor:grab;z-index:1210;display:flex;align-items:center;justify-content:center;color:#1a73e8;}',
+			'#' + ROTATE_ID + ':active{cursor:grabbing;}',
+			'#' + ROTATE_ID + ' svg{width:16px;height:16px;display:block;pointer-events:none;}',
+			'#' + ANGLE_ID + '{position:absolute;transform:translate(-50%,-50%);font:600 12px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1a73e8;background:rgba(255,255,255,.94);border:1px solid rgba(26,115,232,.24);border-radius:5px;padding:2px 5px;white-space:nowrap;pointer-events:none;z-index:1211;box-shadow:0 1px 2px rgba(15,23,42,.12);}',
+			'#' + ROOT_ID + ' [hidden]{display:none!important;}'
+		].join('\n');
+		(document.head || document.documentElement).appendChild(style);
+	}
+
+	function createUi() {
+		if (state.root && state.root.isConnected) return true;
+		var host = document.getElementById('canvas-container');
+		if (!host) return false;
+		ensureStyles();
+		var root = document.createElement('div');
+		root.id = ROOT_ID;
+		var shadow = document.createElement('canvas');
+		shadow.id = SHADOW_ID;
+		var frame = document.createElement('canvas');
+		frame.id = FRAME_ID;
+		host.appendChild(shadow);
+		root.appendChild(frame);
+		state.shadow = shadow;
+		state.shadowCtx = shadow.getContext('2d');
+		state.frame = frame;
+		state.frameCtx = frame.getContext('2d');
+		var kinds = [
+			['nw', 1], ['n', 2], ['ne', 3], ['w', 4],
+			['e', 5], ['sw', 6], ['s', 7], ['se', 8]
+		];
+		state.handles = [];
+		for (var i = 0; i < kinds.length; i++) {
+			var el = document.createElement('div');
+			el.className = 'uim-handle';
+			el.setAttribute('data-kind', kinds[i][0]);
+			el.setAttribute('data-id', String(kinds[i][1]));
+			el.setAttribute('aria-label', 'Resize image');
+			el.style.cursor = cursorFor(kinds[i][1]);
+			el.addEventListener('pointerdown', function (event) {
+				startDrag(event, Number(this.getAttribute('data-id')));
+			});
+			root.appendChild(el);
+			state.handles.push({ el: el, id: kinds[i][1] });
+		}
+		var rotate = document.createElement('button');
+		rotate.id = ROTATE_ID;
+		rotate.type = 'button';
+		rotate.setAttribute('aria-label', 'Rotate image');
+		rotate.innerHTML =
+			'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+			'<path d="M21 12a9 9 0 1 1-2.64-6.36"></path>' +
+			'<path d="M21 3v6h-6"></path>' +
+			'</svg>';
+		rotate.addEventListener('pointerdown', function (event) { startDrag(event, 0); });
+		root.appendChild(rotate);
+		state.rotate = rotate;
+		var angle = document.createElement('div');
+		angle.id = ANGLE_ID;
+		root.appendChild(angle);
+		state.angle = angle;
+		host.appendChild(root);
+		state.root = root;
+		return true;
+	}
+
+	function cursorFor(kind) {
+		if (kind === 1 || kind === 8) return 'nwse-resize';
+		if (kind === 3 || kind === 6) return 'nesw-resize';
+		if (kind === 2 || kind === 7) return 'ns-resize';
+		return 'ew-resize';
+	}
+
+	function resizeCanvas(canvas, host) {
+		var dpr = window.devicePixelRatio || 1;
+		var w = Math.max(1, Math.round(host.clientWidth * dpr));
+		var h = Math.max(1, Math.round(host.clientHeight * dpr));
+		if (canvas.width !== w || canvas.height !== h) {
+			canvas.width = w;
+			canvas.height = h;
+		}
+		var ctx = canvas.getContext('2d');
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		return ctx;
+	}
+
+	function geometry() {
+		var s = section();
+		var gs = graphic();
+		if (!s || !gs || !gs.hasActiveSelection() || !isImage(gs) || !editable()) return null;
+		var b = s.boundingRectangle;
+		if (!b || !isFinite(b.v1X) || !isFinite(b.v2X) || !isFinite(b.v3Y)) return null;
+		var W = b.v2X - b.v1X;
+		var H = b.v3Y - b.v1Y;
+		if (!(W > 0) || !(H > 0)) return null;
+		var angle = Number(gs.selectionAngle || 0) / 100;
+		var rad = angle * Math.PI / 180;
+		var c = Math.abs(Math.cos(rad));
+		var sn = Math.abs(Math.sin(rad));
+		var denom = c * c - sn * sn;
+		var id = gs.extraInfo && gs.extraInfo.id;
+		var aspect = readAspect(id);
+		var width = W;
+		var height = H;
+		if (aspect > 0) {
+			var hFromW = W / (aspect * c + sn);
+			var hFromH = H / (aspect * sn + c);
+			height = (hFromW + hFromH) / 2;
+			width = aspect * height;
+		} else if (Math.abs(denom) > 0.02) {
+			var dw = (W * c - H * sn) / denom;
+			var dh = (H * c - W * sn) / denom;
+			if (dw > 0 && dh > 0) {
+				width = dw;
+				height = dh;
+				writeAspect(id, dw / dh);
+			}
+		}
+		if (!(width > 0) || !(height > 0)) return null;
+		var center = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
+		return makeGeometry(s, gs, center, width, height, angle, rad, b);
+	}
+
+	function makeGeometry(s, gs, center, width, height, angle, rad, b) {
+		var hw = width / 2;
+		var hh = height / 2;
+		var cos = Math.cos(rad), sin = Math.sin(rad);
+		function local(x, y) {
+			return { x: center.x + x * cos - y * sin, y: center.y + x * sin + y * cos };
+		}
+		var corners = [
+			local(-hw, -hh), local(hw, -hh), local(hw, hh), local(-hw, hh)
+		];
+		var edges = [
+			local(0, -hh), local(hw, 0), local(0, hh), local(-hw, 0)
+		];
+		var topMid = local(0, -hh);
+		var up = { x: -sin, y: -cos };
+		var rotPoint = { x: topMid.x + up.x * ROTATE_GAP, y: topMid.y + up.y * ROTATE_GAP };
+		return {
+			s: s,
+			gs: gs,
+			b: b,
+			center: center,
+			width: width,
+			height: height,
+			angle: angle,
+			rad: rad,
+			corners: corners,
+			edges: edges,
+			topMid: topMid,
+			rotPoint: rotPoint,
+			up: up,
+			local: local
+		};
+	}
+
+	function drawFrame(g, preview) {
+		var host = document.getElementById('canvas-container');
+		if (!host || !state.frame) return;
+		var ctx = resizeCanvas(state.frame, host);
+		ctx.clearRect(0, 0, state.frame.width, state.frame.height);
+		var corners = g.corners;
+		ctx.save();
+		ctx.beginPath();
+		ctx.moveTo(corners[0].x, corners[0].y);
+		ctx.lineTo(corners[1].x, corners[1].y);
+		ctx.lineTo(corners[2].x, corners[2].y);
+		ctx.lineTo(corners[3].x, corners[3].y);
+		ctx.closePath();
+		ctx.strokeStyle = '#1a73e8';
+		ctx.lineWidth = 1.5;
+		ctx.setLineDash([]);
+		ctx.stroke();
+		ctx.beginPath();
+		ctx.moveTo(g.topMid.x, g.topMid.y);
+		ctx.lineTo(g.rotPoint.x, g.rotPoint.y);
+		ctx.strokeStyle = 'rgba(26,115,232,.55)';
+		ctx.lineWidth = 1;
+		ctx.stroke();
+		ctx.restore();
+		if (preview && state.shadow && state.shadowCtx) {
+			var sctx = resizeCanvas(state.shadow, host);
+			sctx.clearRect(0, 0, state.shadow.width, state.shadow.height);
+			sctx.save();
+			sctx.translate(6, 9);
+			sctx.beginPath();
+			sctx.moveTo(corners[0].x, corners[0].y);
+			sctx.lineTo(corners[1].x, corners[1].y);
+			sctx.lineTo(corners[2].x, corners[2].y);
+			sctx.lineTo(corners[3].x, corners[3].y);
+			sctx.closePath();
+			sctx.fillStyle = 'rgba(15,23,42,.16)';
+			sctx.shadowColor = 'rgba(15,23,42,.24)';
+			sctx.shadowBlur = 10;
+			sctx.fill();
+			sctx.restore();
+		} else if (state.shadow && state.shadowCtx) {
+			var ectx = resizeCanvas(state.shadow, host);
+			ectx.clearRect(0, 0, state.shadow.width, state.shadow.height);
+		}
+	}
+
+	function clearCanvases() {
+		if (state.frameCtx && state.frame) state.frameCtx.clearRect(0, 0, state.frame.width, state.frame.height);
+		if (state.shadowCtx && state.shadow) state.shadowCtx.clearRect(0, 0, state.shadow.width, state.shadow.height);
+	}
+
+	function positionElement(el, p, hidden) {
+		if (!el) return;
+		if (hidden) {
+			el.setAttribute('hidden', '');
+			return;
+		}
+		el.removeAttribute('hidden');
+		el.style.left = p.x + 'px';
+		el.style.top = p.y + 'px';
+	}
+
+	function layout(g) {
+		if (!g) return;
+		var points = [
+			g.corners[0], g.edges[0], g.corners[1], g.edges[3],
+			g.edges[1], g.corners[3], g.edges[2], g.corners[2]
+		];
+		// 1..8 => nw, n, ne, w, e, sw, s, se
+		var order = [0, 1, 2, 3, 4, 5, 6, 7];
+		for (var i = 0; i < state.handles.length; i++) {
+			var kind = state.handles[i].id;
+			var index = kind - 1;
+			positionElement(state.handles[i].el, points[index], false);
+		}
+		positionElement(state.rotate, g.rotPoint, false);
+		var outward = g.up;
+		positionElement(state.angle, { x: g.rotPoint.x + outward.x * 22 + 8, y: g.rotPoint.y + outward.y * 22 - 4 }, false);
+		state.angle.textContent = norm360(g.angle).toFixed(1) + '\u00b0';
+		drawFrame(g, !!state.preview);
+	}
+
+	function hideNative(s) {
+		if (!s) return;
+		var subs = s.sectionProperties && s.sectionProperties.subSections;
+		if (!subs) return;
+		for (var i = 0; i < subs.length; i++) {
+			var sub = subs[i];
+			if (!sub || !sub.context || !sub.context.canvas) continue;
+			var canvas = sub.context.canvas;
+			if (canvas.style.display !== 'none') {
+				canvas.__unityOldDisplay = canvas.style.display;
+				canvas.style.display = 'none';
+			}
+		}
+	}
+	function restoreNative(s) {
+		if (!s) return;
+		var subs = s.sectionProperties && s.sectionProperties.subSections;
+		if (!subs) return;
+		for (var i = 0; i < subs.length; i++) {
+			var sub = subs[i];
+			if (!sub || !sub.context || !sub.context.canvas) continue;
+			var canvas = sub.context.canvas;
+			if (canvas.style.display === 'none') canvas.style.display = canvas.__unityOldDisplay || '';
+		}
+	}
+
+	function hideLegacyFrame() {
+		var old = document.getElementById('unity-selection-frame');
+		if (old && old.style.display !== 'none') old.style.display = 'none';
+	}
+
+	function showSvg(g, deltaDeg, scaleX, scaleY, dx, dy) {
+		var s = g && g.s;
+		if (!s || !s.sectionProperties || !s.sectionProperties.svg) return;
+		var svg = s.sectionProperties.svg;
+		try { if (typeof s.showSVG === 'function') s.showSVG(); } catch (e) {}
+		svg.style.display = '';
+		svg.style.opacity = '1';
+		svg.style.pointerEvents = 'none';
+		svg.style.zIndex = '1206';
+		svg.style.transformOrigin = '50% 50%';
+		if (deltaDeg !== null && deltaDeg !== undefined) {
+			var rotChild = svg.children && svg.children[0];
+			if (rotChild) rotChild.style.transform = '';
+			svg.style.transform = 'rotate(' + deltaDeg + 'deg)';
+		} else if (scaleX) {
+			var child = svg.children && svg.children[0];
+			if (child) {
+				var dpi = app() && app().dpiScale ? app().dpiScale : 1;
+				child.style.transformOrigin = '50% 50%';
+				child.style.transform = 'translate(' + (dx / dpi) + 'px,' + (dy / dpi) + 'px) rotate(' + (-g.rad) + 'rad) scale(' + scaleX + ',' + scaleY + ') rotate(' + g.rad + 'rad)';
+			}
+		}
+	}
+	function hideSvg(g) {
+		var s = g && g.s;
+		if (!s) s = state.section;
+		if (!s || !s.sectionProperties || !s.sectionProperties.svg) return;
+		var svg = s.sectionProperties.svg;
+		svg.style.display = 'none';
+		svg.style.transform = '';
+	}
+
+	function hostPoint(e) {
+		var host = document.getElementById('canvas-container');
+		var rect = host ? host.getBoundingClientRect() : { left: 0, top: 0 };
+		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+	}
+
+	function startDrag(event, kind) {
+		if (!event || event.button !== 0) return;
+		var g = geometry();
+		if (!g) return;
+		event.preventDefault();
+		event.stopPropagation();
+		var p = hostPoint(event);
+		var drag = {
+			kind: kind,
+			start: p,
+			g: g,
+			pointerId: event.pointerId,
+			startAngle: Math.atan2(p.y - g.center.y, p.x - g.center.x),
+			baseAngle: g.angle,
+			deltaDeg: 0,
+			preview: g,
+			captured: event.currentTarget
+		};
+		if (kind !== 0) {
+			var local = rot(p.x - g.center.x, p.y - g.center.y, -g.rad);
+			drag.localStart = local;
+		}
+		state.drag = drag;
+		drag.oldUserSelect = document.documentElement.style.userSelect;
+		document.documentElement.style.userSelect = 'none';
+		if (drag.captured && drag.captured.setPointerCapture) {
+			try { drag.captured.setPointerCapture(event.pointerId); } catch (e) {}
+		}
+		window.addEventListener('pointermove', onPointerMove, { passive: false });
+		window.addEventListener('pointerup', onPointerUp, { passive: false });
+		window.addEventListener('pointercancel', onPointerUp, { passive: false });
+		if (kind === 0) showSvg(g, 0, null, null, 0, 0);
+		else showSvg(g, null, 1, 1, 0, 0);
+	}
+
+	function onPointerMove(event) {
+		var drag = state.drag;
+		if (!drag) return;
+		event.preventDefault();
+		var g = drag.g;
+		var p = hostPoint(event);
+		if (drag.kind === 0) {
+			var cur = Math.atan2(p.y - g.center.y, p.x - g.center.x);
+			var delta = normDeg((cur - drag.startAngle) * 180 / Math.PI);
+			drag.deltaDeg = delta;
+			var angle = norm360(g.angle + delta);
+			var rad = angle * Math.PI / 180;
+			var preview = makeGeometry(g.s, g.gs, g.center, g.width, g.height, angle, rad, g.b);
+			drag.preview = preview;
+			state.preview = preview;
+			showSvg(g, delta);
+			layout(preview);
+			return;
+		}
+		resizePreview(drag, p);
+	}
+
+	function resizePreview(drag, p) {
+		var g = drag.g;
+		var kind = drag.kind;
+		var local = rot(p.x - g.center.x, p.y - g.center.y, -g.rad);
+		var hw = g.width / 2;
+		var hh = g.height / 2;
+		var units = {
+			1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0],
+			5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1]
+		};
+		var unit = units[kind];
+		if (!unit) return;
+		var isCorner = kind === 1 || kind === 3 || kind === 6 || kind === 8;
+		var anchorX = -unit[0] * hw;
+		var anchorY = -unit[1] * hh;
+		var newW = g.width;
+		var newH = g.height;
+		var centerLocal = { x: 0, y: 0 };
+		if (isCorner) {
+			var dx = local.x - anchorX;
+			var dy = local.y - anchorY;
+			var sx = Math.abs(dx) / g.width;
+			var sy = Math.abs(dy) / g.height;
+			var scale = Math.max(sx, sy);
+			scale = Math.max(0.05, scale);
+			newW = g.width * scale;
+			newH = g.height * scale;
+			var signX = dx >= 0 ? 1 : -1;
+			var signY = dy >= 0 ? 1 : -1;
+			centerLocal.x = anchorX + signX * newW / 2;
+			centerLocal.y = anchorY + signY * newH / 2;
+		} else if (kind === 2 || kind === 7) {
+			var signY2 = unit[1] < 0 ? 1 : -1;
+			newH = Math.max(MIN_SIZE, Math.abs(local.y - anchorY));
+			centerLocal.x = 0;
+			centerLocal.y = anchorY + signY2 * newH / 2;
+		} else {
+			var signX2 = unit[0] < 0 ? 1 : -1;
+			newW = Math.max(MIN_SIZE, Math.abs(local.x - anchorX));
+			centerLocal.x = anchorX + signX2 * newW / 2;
+			centerLocal.y = 0;
+		}
+		var offset = rot(centerLocal.x, centerLocal.y, g.rad);
+		var center = { x: g.center.x + offset.x, y: g.center.y + offset.y };
+		var preview = makeGeometry(g.s, g.gs, center, newW, newH, g.angle, g.rad, g.b);
+		drag.preview = preview;
+		state.preview = preview;
+		var sx2 = newW / g.width;
+		var sy2 = newH / g.height;
+		var dx2 = center.x - g.center.x;
+		var dy2 = center.y - g.center.y;
+		showSvg(g, null, sx2, sy2, dx2, dy2);
+		layout(preview);
+	}
+
+	function pointsToTwips(g, point) {
+		var r = g.gs && g.gs.rectangle;
+		var b = g.b;
+		if (!r || !b) return { x: point.x * (app().pixelsToTwips || 1), y: point.y * (app().pixelsToTwips || 1) };
+		var cx = (r.x1 + r.x2) / 2;
+		var cy = (r.y1 + r.y2) / 2;
+		var pxW = b.v2X - b.v1X;
+		var pxH = b.v3Y - b.v1Y;
+		var scale = (((r.x2 - r.x1) / pxW) + ((r.y2 - r.y1) / pxH)) / 2;
+		var originalCenter = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
+		var centerOffset = rot(g.center.x - originalCenter.x, g.center.y - originalCenter.y, g.rad);
+		var dx = point.x - g.center.x;
+		var dy = point.y - g.center.y;
+		var rotated = rot(dx, dy, g.rad);
+		return {
+			x: Math.round(cx + (centerOffset.x + rotated.x) * scale),
+			y: Math.round(cy + (centerOffset.y + rotated.y) * scale)
+		};
+	}
+
+	function onPointerUp(event) {
+		var drag = state.drag;
+		if (!drag) return;
+		event.preventDefault();
+		state.drag = null;
+		document.documentElement.style.userSelect = drag.oldUserSelect || '';
+		window.removeEventListener('pointermove', onPointerMove);
+		window.removeEventListener('pointerup', onPointerUp);
+		window.removeEventListener('pointercancel', onPointerUp);
+		try { if (drag.captured && drag.captured.releasePointerCapture) drag.captured.releasePointerCapture(drag.pointerId); } catch (e) {}
+		var preview = drag.preview;
+		if (!preview) { state.preview = null; hideSvg(drag.g); return; }
+		if (drag.kind === 0) {
+			var delta = drag.deltaDeg || 0;
+			var center = drag.g.gs.rectangle.center;
+			app().map.sendUnoCommand('.uno:TransformDialog', {
+				TransformRotationDeltaAngle: { type: 'long', value: Math.round(-delta * 100) },
+				TransformRotationX: { type: 'long', value: center[0] },
+				TransformRotationY: { type: 'long', value: center[1] }
+			});
+		} else {
+			var unit = { 1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0], 5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1] }[drag.kind];
+			var hw = preview.width / 2;
+			var hh = preview.height / 2;
+			var localX = unit[0] * hw;
+			var localY = unit[1] * hh;
+			var off = rot(localX, localY, preview.rad);
+			var point = { x: preview.center.x + off.x, y: preview.center.y + off.y };
+			var twips = pointsToTwips(preview, point);
+			app().map.sendUnoCommand('.uno:MoveShapeHandle', {
+				HandleNum: { type: 'long', value: drag.kind - 1 },
+				NewPosX: { type: 'long', value: twips.x },
+				NewPosY: { type: 'long', value: twips.y }
+			});
+		}
+		hideSvg(preview);
+		state.preview = null;
+		state.lastKey = '';
+	}
+
+	function tick() {
+		window.requestAnimationFrame(tick);
+		if (!createUi()) return;
+		if (!state.drag) {
+			var s = section();
+			var g = geometry();
+			if (!g) {
+				if (state.root) state.root.setAttribute('hidden', '');
+				if (state.rotate) state.rotate.setAttribute('hidden', '');
+				if (s) restoreNative(s);
+				var old = document.getElementById('unity-selection-frame');
+				if (old) old.style.display = '';
+				hideSvg(null);
+				clearCanvases();
+				return;
+			}
+			if (state.root) state.root.removeAttribute('hidden');
+			state.section = s;
+			hideNative(s);
+			hideLegacyFrame();
+			var key = [g.b.v1X, g.b.v1Y, g.b.v2X, g.b.v3Y, g.angle, g.width, g.height].join(',');
+			if (key === state.lastKey) return;
+			state.lastKey = key;
+			layout(g);
+		}
+	}
+
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick);
+	else tick();
+
+	window.UnityImageManipulator = { version: VERSION, state: state };
+})();
