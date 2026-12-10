@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip4';
+	var VERSION = '20261210-manip5';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -573,9 +573,9 @@
 		var ay = start.y - anchor.y;
 		var denom = ax * ax + ay * ay;
 		if (!(denom > 0)) return;
-		// Project the pointer onto the anchor-to-handle diagonal. The core
-		// uses the same ratio for both axes when it preserves the aspect.
-		var scale = ((p.x - anchor.x) * ax + (p.y - anchor.y) * ay) / denom;
+		// Project the pointer movement onto the anchor-to-handle diagonal. The
+		// core uses the same ratio for both axes when it preserves the aspect.
+		var scale = 1 + ((p.x - drag.start.x) * ax + (p.y - drag.start.y) * ay) / denom;
 		scale = Math.max(0.05, scale);
 		drag.scale = scale;
 		drag.bboxAnchor = anchor;
