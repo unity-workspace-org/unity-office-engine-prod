@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip9';
+	var VERSION = '20261210-clipfix';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -44,6 +44,7 @@
 		preview: null,
 		previewHasImage: false,
 		seedKey: '',
+		tileRefreshTimer: null,
 		lastKey: '',
 		aspectMemory: {},
 		hiddenSubs: []
@@ -576,6 +577,22 @@
 		var child = svg.children && svg.children[0];
 		if (child) child.style.transform = '';
 	}
+	// Rotation expands the picture beyond its previous frame. Some core
+	// builds invalidate only the old frame rectangle, leaving the new corners
+	// unpainted until the next zoom or scroll. Force one clean tile refresh
+	// after the gesture so the complete rotated picture is rendered.
+	function refreshTilesSoon() {
+		if (state.tileRefreshTimer) window.clearTimeout(state.tileRefreshTimer);
+		state.tileRefreshTimer = window.setTimeout(function () {
+			state.tileRefreshTimer = null;
+			try {
+				var map = app() && app().map;
+				var layer = map && map._docLayer;
+				if (layer && typeof layer._requestNewTiles === 'function') layer._requestNewTiles();
+			} catch (e) {}
+		}, 220);
+	}
+
 	function hideSvg(g) {
 		state.previewHasImage = false;
 		var s = g && g.s;
@@ -760,6 +777,7 @@
 				TransformRotationX: { type: 'long', value: center[0] },
 				TransformRotationY: { type: 'long', value: center[1] }
 			});
+			refreshTilesSoon();
 		} else if (drag.kind === -1) {
 			var b = drag.g.b;
 			var startCenter = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };

@@ -276,10 +276,15 @@ void SwNoTextFrame::PaintSwFrame(vcl::RenderContext& rRenderContext, SwRect cons
 
     SwRect aGrfArea( getFrameArea() );
     SwRect aPaintArea( aGrfArea );
+    const bool bRotatedFrame( isTransformableSwFrame() );
 
-    // In case the picture fly frm was clipped, render it with the origin
-    // size instead of scaling it
-    if ( pGrfNd && rNoTNd.getIDocumentSettingAccess()->get( DocumentSettingId::CLIPPED_PICTURES ) )
+    // In case the picture fly frame was clipped, render it with the origin
+    // size instead of scaling it. Do not do that for a rotated picture: its
+    // frame area already is the rotated bounding box and using the original
+    // unrotated frame here clips the rotated corners. The graphic itself is
+    // still painted at its original size by the frame transformation.
+    if ( pGrfNd && !bRotatedFrame &&
+         rNoTNd.getIDocumentSettingAccess()->get( DocumentSettingId::CLIPPED_PICTURES ) )
     {
         auto pFindFly = FindFlyFrame();
         if (pFindFly && pFindFly->IsFlyFreeFrame())
