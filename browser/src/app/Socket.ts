@@ -10,6 +10,11 @@
  */
 /* eslint-disable @typescript-eslint/no-empty-function */
 
+// Tell the Unity editor shell that this build has the native disconnect hook.
+// The shell can then skip its legacy L.Evented patch and hand recovery to
+// window.UnityOffice without showing Collabora's raw error dialog.
+(window as any).__UNITY_ENGINE_HAS_RECOVERY_HOOK = true;
+
 class Socket {
 	private ProtocolVersionNumber: string = '0.1';
 	private ReconnectCount: number = 0;
@@ -490,6 +495,30 @@ class Socket {
 		app.idleHandler._activate();
 	}
 
+	/**
+	 * Give the Unity editor shell a chance to handle a dead/reconnected socket
+	 * before the generic Collabora error dialog is fired. The shell uses this
+	 * to silently reopen through the portal with a fresh scoped WOPI token and
+	 * to show its own bounded fallback when recovery cannot succeed.
+	 */
+	private _notifyUnityHost(message: string, errorDetail?: string): boolean {
+		const host = (window as any).UnityOffice;
+		if (!host || typeof host.onEditorDisconnected !== 'function') return false;
+		try {
+			return (
+				host.onEditorDisconnected({
+					reason: 'socket-closed',
+					message: message,
+					errorDetail: errorDetail,
+					canRetry: true,
+					reconnectCount: this.ReconnectCount,
+				}) === true
+			);
+		} catch (e) {
+			return false;
+		}
+	}
+
 	private _onSocketClose(event: CloseEvent): void {
 		window.app.console.debug(
 			'_onSocketClose: code=' +
@@ -552,13 +581,15 @@ class Socket {
 				errorType = 'websocketproxyfailure';
 				errorMsg = window.errorMessages.websocketproxyfailure;
 			}
-			this._map.fire('error', {
-				msg: errorMsg,
-				cmd: 'socket',
-				kind: 'closed',
-				id: 4,
-				errorDetail: errorDetail,
-			});
+			if (!this._notifyUnityHost(errorMsg, errorDetail)) {
+				this._map.fire('error', {
+					msg: errorMsg,
+					cmd: 'socket',
+					kind: 'closed',
+					id: 4,
+					errorDetail: errorDetail,
+				});
+			}
 			const postMessageObj = {
 				errorType: errorType,
 				success: false,
@@ -607,14 +638,17 @@ class Socket {
 
 		if (isActive && this._reconnecting) {
 			// Don't show this before first transparently trying to reconnect.
-			this._map.fire('error', {
-				msg: _(
-					'Well, this is embarrassing, we cannot connect to your document. Please try again.',
-				),
-				cmd: 'socket',
-				kind: 'closed',
-				id: 4,
-			});
+			const message = _(
+				'Well, this is embarrassing, we cannot connect to your document. Please try again.',
+			);
+			if (!this._notifyUnityHost(message)) {
+				this._map.fire('error', {
+					msg: message,
+					cmd: 'socket',
+					kind: 'closed',
+					id: 4,
+				});
+			}
 		}
 
 		// Reset wopi's app loaded so that reconnecting again informs outerframe about initialization

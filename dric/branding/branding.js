@@ -2209,6 +2209,11 @@ window.addEventListener('message', function(e) {
 
 // --- 4. AUTO-RECOVERY & STORAGE ERROR INTERCEPTOR ---
 (function initStorageErrorRecovery() {
+	// The Unity recovery shell loaded before this file owns disconnect/session
+	// recovery. Keep this older interceptor only as a fallback for shells where
+	// recovery.js could not be loaded.
+	if (window.__UNITY_RECOVERY_ACTIVE) return;
+
 	// Collabora surfaces storage/socket failures as blocking dialogs:
 	// "Unauthorized WOPI host", "Failed to read document from storage",
 	// "we cannot connect to your document", "server has been disconnected",

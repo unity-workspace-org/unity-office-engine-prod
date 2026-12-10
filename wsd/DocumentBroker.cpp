@@ -4037,6 +4037,15 @@ void DocumentBroker::refreshLock()
         LOG_ERR("No write-able session to refresh lock with");
         _lockCtx->bumpTimer();
     }
+    else if (session->isReadOnly() || !session->isEditable())
+    {
+        // getWriteableSession() falls back to the first session for saving,
+        // but a read-only session cannot hold or refresh a WOPI lock. Without
+        // this guard every read-only document logs "Readonly session" on each
+        // lock-refresh tick and eventually looks like a broken connection.
+        LOG_DBG("No editable session to refresh lock with");
+        _lockCtx->bumpTimer();
+    }
     else if (!session->getAuthorization().isValid())
     {
         LOG_ERR("No write-able session with valid authorization to refresh lock with");

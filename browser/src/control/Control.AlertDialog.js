@@ -21,6 +21,15 @@ window.L.Control.AlertDialog = window.L.Control.extend({
 	},
 
 	_onError: function(e) {
+		// The Unity editor shell owns disconnect/session recovery. Let it
+		// consume recovery-class errors before they become a blocking modal.
+		try {
+			if (window.UnityOffice &&
+			    typeof window.UnityOffice.handleEditorError === 'function' &&
+			    window.UnityOffice.handleEditorError(e) === true)
+				return;
+		} catch (err) {}
+
 		if (!this._map._fatal &&
 		    e.cmd !== 'notasync' &&
 		    e.type !== 'warn') {

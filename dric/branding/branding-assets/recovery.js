@@ -1,0 +1,317 @@
+/* (C) Unity Office 2026, All Rights Reserved */
+/*
+ * Unity editor recovery.
+ *
+ * Collabora reports a dead socket or an expired WOPI/Drive session as a
+ * blocking modal ("Well, this is embarrassing, we cannot connect..."). The
+ * portal already knows how to mint a fresh session, so this shell-level layer
+ * suppresses the raw dialog and reopens through /api/editor/open instead.
+ *
+ * The engine build exposes window.UnityOffice before firing those dialogs.
+ * A narrow L.Evented fallback is installed only for older cached engine builds.
+ */
+(function () {
+	'use strict';
+
+	window.__UNITY_RECOVERY_ACTIVE = true;
+
+	var VERSION = '20261210-1';
+	var RECOVERY_KEY = 'unity_editor_recovery_at';
+	var COUNT_KEY = 'unity_editor_recovery_count';
+	var MAX_ATTEMPTS = 2;
+	var RECOVERY_WINDOW_MS = 10 * 60 * 1000;
+	var COALESCE_MS = 2000;
+	var OVERLAY_ID = 'unity-reconnect-overlay';
+	var STYLE_ID = 'unity-reconnect-style';
+
+	var params = null;
+	try { params = new URLSearchParams(window.location.search); } catch (e) {}
+
+	function param(name) {
+		try { return (params && params.get(name)) || ''; } catch (e) { return ''; }
+	}
+
+	var portalOrigin = param('unity_portal_origin');
+	var reopenRaw = param('unity_reopen');
+	var backRaw = param('unity_back');
+	var cleanRaw = param('unity_clean');
+
+	if (!portalOrigin && reopenRaw) {
+		try { portalOrigin = new URL(reopenRaw, window.location.href).origin; } catch (e) {}
+	}
+
+	function sameOrigin(url, origin) {
+		if (!origin) return true;
+		try { return new URL(url).origin === origin; } catch (e) { return false; }
+	}
+
+	function validReopen(raw) {
+		if (!raw) return '';
+		try {
+			var url = new URL(raw, portalOrigin || window.location.href);
+			if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+			if (url.pathname.replace(/\/+$/, '') !== '/api/editor/open') return '';
+			if (!sameOrigin(url.toString(), portalOrigin)) return '';
+			return url.toString();
+		} catch (e) { return ''; }
+	}
+
+	function validBack(raw) {
+		if (!raw) return '';
+		try {
+			var url = new URL(raw, portalOrigin || window.location.href);
+			if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+			if (!sameOrigin(url.toString(), portalOrigin)) return '';
+			return url.toString();
+		} catch (e) { return ''; }
+	}
+
+	function reopenUrl() {
+		var url = validReopen(reopenRaw);
+		if (url) return url;
+		if (cleanRaw && cleanRaw.charAt(0) === '/') {
+			try {
+				var clean = new URL(cleanRaw, portalOrigin || window.location.origin);
+				if (sameOrigin(clean.toString(), portalOrigin)) return clean.toString();
+			} catch (e) {}
+		}
+		return '';
+	}
+
+	function backUrl() {
+		return validBack(backRaw) || portalOrigin || '/';
+	}
+
+	function readonlyUrl(url) {
+		if (!url) return url;
+		try {
+			var parsed = new URL(url);
+			parsed.searchParams.set('readonly', '1');
+			return parsed.toString();
+		} catch (e) {
+			return url + (url.indexOf('?') === -1 ? '?' : '&') + 'readonly=1';
+		}
+	}
+
+	var lastRecoveryAt = 0;
+
+	function attempts() {
+		var now = Date.now();
+		var last = 0;
+		var count = 0;
+		try {
+			last = parseInt(window.sessionStorage.getItem(RECOVERY_KEY) || '0', 10);
+			count = parseInt(window.sessionStorage.getItem(COUNT_KEY) || '0', 10);
+		} catch (e) {}
+		if (!isFinite(last) || now - last > RECOVERY_WINDOW_MS) count = 0;
+		return { count: isFinite(count) && count > 0 ? count : 0 };
+	}
+
+	function recordAttempt(count) {
+		try {
+			window.sessionStorage.setItem(RECOVERY_KEY, String(Date.now()));
+			window.sessionStorage.setItem(COUNT_KEY, String(count + 1));
+		} catch (e) {}
+	}
+
+	function clearAttemptsLater() {
+		window.setTimeout(function () {
+			try {
+				window.sessionStorage.removeItem(RECOVERY_KEY);
+				window.sessionStorage.removeItem(COUNT_KEY);
+			} catch (e) {}
+		}, 60 * 1000);
+	}
+
+	function beacon(reason, attempt) {
+		try {
+			if (!portalOrigin) return;
+			var url = new URL('/api/editor/recovery', portalOrigin).toString();
+			var body = JSON.stringify({
+				reason: reason,
+				attempt: attempt,
+				version: VERSION,
+			});
+			if (navigator.sendBeacon) {
+				navigator.sendBeacon(url, new Blob([body], { type: 'text/plain;charset=UTF-8' }));
+			}
+		} catch (e) {}
+	}
+
+	function classify(message) {
+		if (!message) return '';
+		var text = String(message);
+		if (/could not be locked|opened in read-only mode/i.test(text)) return 'lock';
+		if (/unauthori[sz]ed wopi host|failed to read document from storage|drive session expired/i.test(text))
+			return 'storage';
+		if (/we cannot connect to your document|failed to establish socket connection|server has been disconnected/i.test(text))
+			return 'connect';
+		return '';
+	}
+
+	function ensureStyles() {
+		if (document.getElementById(STYLE_ID)) return;
+		var style = document.createElement('style');
+		style.id = STYLE_ID;
+		style.textContent = [
+			'#' + OVERLAY_ID + '{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.55);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-card{min-width:280px;max-width:430px;background:#fff;border-radius:16px;padding:28px 32px;text-align:center;box-shadow:0 24px 60px rgba(15,23,42,.35);color:#0f172a;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-spinner{width:28px;height:28px;margin:0 auto 16px;border:3px solid #dbe3ef;border-top-color:#2563eb;border-radius:50%;animation:unity-spin .8s linear infinite;}',
+			'@keyframes unity-spin{to{transform:rotate(360deg)}}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-title{font-size:17px;font-weight:700;margin-bottom:6px;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-text{font-size:14px;line-height:1.5;color:#475569;}',
+			'#' + OVERLAY_ID + ' .unity-reconnect-actions{display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap;}',
+			'#' + OVERLAY_ID + ' button{border:0;border-radius:10px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;background:#2563eb;color:#fff;}',
+			'#' + OVERLAY_ID + ' button.secondary{background:#eef2f7;color:#0f172a;}',
+			'#' + OVERLAY_ID + ' button:hover{filter:brightness(.96);}'
+		].join('');
+		(document.head || document.documentElement).appendChild(style);
+	}
+
+	function overlay() {
+		ensureStyles();
+		var el = document.getElementById(OVERLAY_ID);
+		if (!el) {
+			el = document.createElement('div');
+			el.id = OVERLAY_ID;
+			(document.body || document.documentElement).appendChild(el);
+		}
+		return el;
+	}
+
+	function showReconnecting(message) {
+		var el = overlay();
+		el.innerHTML =
+			'<div class="unity-reconnect-card">' +
+			'<div class="unity-reconnect-spinner"></div>' +
+			'<div class="unity-reconnect-title">Reconnecting\u2026</div>' +
+			'<div class="unity-reconnect-text">' + message + '</div>' +
+			'</div>';
+	}
+
+	function showFallback(title, message, allowReadonly) {
+		var el = overlay();
+		el.innerHTML =
+			'<div class="unity-reconnect-card">' +
+			'<div class="unity-reconnect-title">' + title + '</div>' +
+			'<div class="unity-reconnect-text">' + message + '</div>' +
+			'<div class="unity-reconnect-actions">' +
+			(allowReadonly ? '<button id="unity-open-readonly">Open read-only</button>' : '') +
+			'<button id="unity-reload"' + (allowReadonly ? ' class="secondary"' : '') + '>Reload</button>' +
+			'<button id="unity-back" class="secondary">Back to Drive</button>' +
+			'</div></div>';
+
+		var readonly = document.getElementById('unity-open-readonly');
+		if (readonly) {
+			readonly.onclick = function () {
+				var target = readonlyUrl(reopenUrl()) || backUrl();
+				window.location.replace(target);
+			};
+		}
+		var reload = document.getElementById('unity-reload');
+		if (reload) reload.onclick = function () { window.location.reload(); };
+		var back = document.getElementById('unity-back');
+		if (back) back.onclick = function () { window.location.replace(backUrl()); };
+	}
+
+	function go(reason, attempt) {
+		var target = reopenUrl();
+		if (!target) {
+			showFallback(
+				'Reconnect failed',
+				'We could not reopen this document automatically. Please go back and open it again.',
+				reason === 'lock'
+			);
+			return;
+		}
+
+		beacon(reason, attempt);
+
+		if (attempt === 1) {
+			showReconnecting('Your last saved version is safe. Reopening the editor\u2026');
+			window.setTimeout(function () { window.location.replace(target); }, 800);
+		} else {
+			// First attempt is fully silent: the browser only shows the normal
+			// editor loading screen.
+			window.setTimeout(function () { window.location.replace(target); }, 250);
+		}
+	}
+
+	function recover(reason) {
+		var now = Date.now();
+		if (now - lastRecoveryAt < COALESCE_MS) return;
+		lastRecoveryAt = now;
+
+		if (navigator.onLine === false) {
+			showFallback(
+				'You are offline',
+				'Reconnect to the network and click Reload. Your last saved version is safe in Drive.',
+				reason === 'lock'
+			);
+			return;
+		}
+
+		var state = attempts();
+		if (state.count >= MAX_ATTEMPTS) {
+			showFallback(
+				'Still reconnecting',
+				'We could not restore the editor session automatically. Your last saved version is safe in Drive.',
+				reason === 'lock'
+			);
+			return;
+		}
+
+		recordAttempt(state.count);
+		go(reason, state.count);
+	}
+
+	function handleEditorError(error) {
+		if (!error || !error.msg) return false;
+		var reason = classify(error.msg);
+		if (!reason) return false;
+		recover(reason);
+		return true;
+	}
+
+	window.UnityOffice = window.UnityOffice || {};
+	window.UnityOffice.version = VERSION;
+	window.UnityOffice.handleEditorError = handleEditorError;
+	window.UnityOffice.onEditorDisconnected = function (detail) {
+		var message = detail && detail.message ? detail.message : '';
+		var reason = classify(message) || 'connect';
+		recover(reason);
+		return true;
+	};
+
+	// Compatibility shim for an older cached engine image that does not call
+	// the native window.UnityOffice hook. New builds set the marker in
+	// Socket.ts before the editor starts and skip this patch.
+	function installLegacyPatch() {
+		if (window.__UNITY_ENGINE_HAS_RECOVERY_HOOK) return;
+		var L = window.L;
+		if (!L || !L.Evented || !L.Evented.prototype || L.Evented.prototype.__unityRecovery)
+			return;
+		var original = L.Evented.prototype.fire;
+		L.Evented.prototype.fire = function (type, data) {
+			if (type === 'error' && handleEditorError(data)) return this;
+			return original.apply(this, arguments);
+		};
+		L.Evented.prototype.__unityRecovery = true;
+	}
+
+	var patches = 0;
+	var patchTimer = window.setInterval(function () {
+		patches++;
+		installLegacyPatch();
+		if (patches >= 300) window.clearInterval(patchTimer);
+	}, 100);
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', installLegacyPatch);
+	} else {
+		installLegacyPatch();
+	}
+
+	// A successful editor session should not leave a stale attempt count that
+	// makes a later, unrelated blip exhaust the retry budget.
+	clearAttemptsLater();
+})();
