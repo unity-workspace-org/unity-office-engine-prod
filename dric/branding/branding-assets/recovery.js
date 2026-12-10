@@ -15,7 +15,7 @@
 
 	window.__UNITY_RECOVERY_ACTIVE = true;
 
-	var VERSION = '20261210-2';
+	var VERSION = '20261210-rotate';
 	var RECOVERY_KEY = 'unity_editor_recovery_at';
 	var COUNT_KEY = 'unity_editor_recovery_count';
 	var MAX_ATTEMPTS = 2;
@@ -23,6 +23,8 @@
 	var COALESCE_MS = 2000;
 	var OVERLAY_ID = 'unity-reconnect-overlay';
 	var STYLE_ID = 'unity-reconnect-style';
+	var STRAIGHTEN_ID = 'unity-straighten-image';
+	var IMAGE_STYLE_ID = 'unity-image-guard-style';
 
 	var params = null;
 	try { params = new URLSearchParams(window.location.search); } catch (e) {}
@@ -407,21 +409,132 @@
 		}, 2000);
 	}
 
+	function ensureImageStyles() {
+		if (document.getElementById(IMAGE_STYLE_ID)) return;
+		var style = document.createElement('style');
+		style.id = IMAGE_STYLE_ID;
+		style.textContent = [
+			'#' + STRAIGHTEN_ID + '{position:fixed;top:132px;right:24px;z-index:2147482000;display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:#2563eb;color:#fff;padding:9px 14px;font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-shadow:0 10px 24px rgba(15,23,42,.22);cursor:pointer;}',
+			'#' + STRAIGHTEN_ID + ':hover{filter:brightness(.96);}',
+			'#' + STRAIGHTEN_ID + '[hidden]{display:none;}',
+			'#' + STRAIGHTEN_ID + ' svg{width:16px;height:16px;flex:0 0 auto;}'
+		].join('');
+		(document.head || document.documentElement).appendChild(style);
+	}
+
+	function imageExtra() {
+		var gs =
+			window.app &&
+			window.app.definitions &&
+			window.app.definitions.graphicSelection;
+		var extra = gs && gs.extraInfo;
+		if (!extra) return null;
+		return extra.graphicExtension || extra.isWriterGraphic ? extra : null;
+	}
+
+	function editorIsEditable() {
+		var map = window.app && window.app.map;
+		if (!map) return false;
+		if (typeof map.isEditMode === 'function' && !map.isEditMode()) return false;
+		if (window.app && typeof window.app.isReadOnly === 'function' && window.app.isReadOnly())
+			return false;
+		return true;
+	}
+
+	function updateStraightenButton() {
+		var button = document.getElementById(STRAIGHTEN_ID);
+		if (!button) return;
+		var gs =
+			window.app &&
+			window.app.definitions &&
+			window.app.definitions.graphicSelection;
+		var extra = imageExtra();
+		var angle = gs ? Number(gs.selectionAngle) || 0 : 0;
+		var normalized = ((angle % 36000) + 36000) % 36000;
+		var show =
+			!!gs &&
+			gs.hasActiveSelection() &&
+			!!extra &&
+			editorIsEditable() &&
+			normalized > 1 &&
+			normalized < 35999;
+		if (show) button.removeAttribute('hidden');
+		else button.setAttribute('hidden', '');
+	}
+
+	function straightenSelectedImage() {
+		var gs =
+			window.app &&
+			window.app.definitions &&
+			window.app.definitions.graphicSelection;
+		if (
+			!gs ||
+			!gs.hasActiveSelection() ||
+			!gs.rectangle ||
+			!imageExtra() ||
+			!editorIsEditable()
+		)
+			return;
+		var center = gs.rectangle.center;
+		window.app.map.sendUnoCommand('.uno:TransformDialog', {
+			TransformRotationAngle: { type: 'long', value: 0 },
+			TransformRotationX: { type: 'long', value: center[0] },
+			TransformRotationY: { type: 'long', value: center[1] }
+		});
+		var button = document.getElementById(STRAIGHTEN_ID);
+		if (button) button.setAttribute('hidden', '');
+	}
+
+	function installStraightenButton() {
+		if (!window.app || !window.app.definitions) return false;
+		if (document.getElementById(STRAIGHTEN_ID)) {
+			updateStraightenButton();
+			return true;
+		}
+		ensureImageStyles();
+		var button = document.createElement('button');
+		button.id = STRAIGHTEN_ID;
+		button.type = 'button';
+		button.setAttribute('aria-label', 'Straighten image');
+		button.innerHTML =
+			'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+			'<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"></path>' +
+			'<path d="M21 3v5h-5"></path>' +
+			'<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"></path>' +
+			'<path d="M3 21v-5h5"></path>' +
+			'</svg><span>Straighten image</span>';
+		button.onclick = straightenSelectedImage;
+		button.setAttribute('hidden', '');
+		(document.body || document.documentElement).appendChild(button);
+
+		if (!window.__UNITY_STRAIGHTEN_TIMER) {
+			window.__UNITY_STRAIGHTEN_TIMER = window.setInterval(
+				updateStraightenButton,
+				500
+			);
+		}
+		updateStraightenButton();
+		return true;
+	}
+
 	var patches = 0;
 	var patchTimer = window.setInterval(function () {
 		patches++;
 		installLegacyPatch();
 		installLockModalHook();
+		installStraightenButton();
 		if (patches >= 300) window.clearInterval(patchTimer);
 	}, 100);
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', function () {
 			installLegacyPatch();
 			installLockModalHook();
+			installStraightenButton();
 		});
 	} else {
 		installLegacyPatch();
 		installLockModalHook();
+		installStraightenButton();
 	}
 
 	installLockDialogObserver();

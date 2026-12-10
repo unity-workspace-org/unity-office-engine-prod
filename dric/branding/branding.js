@@ -167,22 +167,45 @@
 			if (!lastClear) clear();
 			return;
 		}
-		var key = [r.v1X, r.v1Y, r.v2X, r.v2Y, r.v3X, r.v3Y, r.v4X, r.v4Y].join(',');
+		var gs = window.app && window.app.definitions && window.app.definitions.graphicSelection;
+		var sr = s.sectionProperties && s.sectionProperties.shapeRectangleProperties;
+		var angle = gs ? Number(gs.selectionAngle || 0) / 100 : 0;
+		var cx = (r.v1X + r.v2X) / 2;
+		var cy = (r.v1Y + r.v3Y) / 2;
+		var width = (sr && Number(sr.width)) || (r.v2X - r.v1X);
+		var height = (sr && Number(sr.height)) || (r.v3Y - r.v1Y);
+		var rad = angle * Math.PI / 180;
+		var cos = Math.cos(rad);
+		var sin = Math.sin(rad);
+		var hw = width / 2;
+		var hh = height / 2;
+		var corners = [
+			[cx - hw * cos + hh * sin, cy - hw * sin - hh * cos],
+			[cx + hw * cos + hh * sin, cy + hw * sin - hh * cos],
+			[cx + hw * cos - hh * sin, cy + hw * sin + hh * cos],
+			[cx - hw * cos - hh * sin, cy - hw * sin + hh * cos]
+		];
+		var key = [cx, cy, width, height, angle, corners.join(';')].join(',');
 		if (key === lastKey && !lastClear) return;
 		lastKey = key;
 		lastClear = false;
 		context.clearRect(0, 0, canvas.width, canvas.height);
 		context.beginPath();
-		context.moveTo(r.v1X, r.v1Y);
-		context.lineTo(r.v2X, r.v2Y);
-		context.lineTo(r.v4X, r.v4Y);
-		context.lineTo(r.v3X, r.v3Y);
+		context.moveTo(corners[0][0], corners[0][1]);
+		context.lineTo(corners[1][0], corners[1][1]);
+		context.lineTo(corners[2][0], corners[2][1]);
+		context.lineTo(corners[3][0], corners[3][1]);
 		context.closePath();
 		context.strokeStyle = '#1a73e8';
 		context.lineWidth = 1.5;
 		context.setLineDash([4, 3]);
 		context.stroke();
 		context.setLineDash([]);
+		var topMidX = cx + hh * sin;
+		var topMidY = cy - hh * cos;
+		context.font = '600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+		context.fillStyle = '#1a73e8';
+		context.fillText(angle.toFixed(1) + '\u00b0', topMidX + sin * 30 + 6, topMidY - cos * 30 + 4);
 	}
 
 	requestAnimationFrame(paint);
