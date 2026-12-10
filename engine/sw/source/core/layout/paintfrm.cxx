@@ -4281,7 +4281,8 @@ void SwFlyFrame::PaintSwFrame(vcl::RenderContext& rRenderContext, SwRect const& 
     // which can extend beyond the outer fly frame. Pass the unclipped paint
     // rectangle to the lower; it applies the rotated bounding-box clip itself.
     SwRect aLowerRect( aRect );
-    if ( pNoText && pNoText->isTransformableSwFrame() )
+    const bool bRotatedPicture( pNoText && pNoText->isTransformableSwFrame() );
+    if ( bRotatedPicture )
         aLowerRect = rRect;
 
     rRenderContext.Push( vcl::PushFlags::CLIPREGION );
@@ -4446,8 +4447,12 @@ void SwFlyFrame::PaintSwFrame(vcl::RenderContext& rRenderContext, SwRect const& 
     // fly frame will paint it's subsidiary lines and
     // the subsidiary lines of its lowers on its own, due to overlapping with
     // other fly frames or other objects.
+    // The non-printing subsidiary boundary around a picture frame is
+    // axis-aligned. Once the picture is rotated, the image border turns
+    // inside it and the document shows a misleading second, unrotated frame.
     if( gProp.pSGlobalShell->GetWin()
-        && !bIsChart ) //#i102950# don't paint additional borders for charts
+        && !bIsChart
+        && !bRotatedPicture ) //#i102950# don't paint additional borders for charts
     {
         bool bSubsLineRectsCreated;
         if ( gProp.pSSubsLines )

@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-clipfix';
+	var VERSION = '20261210-noframe';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -826,8 +826,17 @@
 				if (state.root) state.root.setAttribute('hidden', '');
 				if (state.rotate) state.rotate.setAttribute('hidden', '');
 				if (s) restoreNative(s);
+				// Do not re-show the old branding.js frame when the picture is
+				// deselected: its canvas still holds the last frame and would
+				// appear as a second, stale outline around the image.
 				var old = document.getElementById('unity-selection-frame');
-				if (old) old.style.display = '';
+				if (old) {
+					old.style.display = 'none';
+					try {
+						var oldCtx = old.getContext && old.getContext('2d');
+						if (oldCtx) oldCtx.clearRect(0, 0, old.width, old.height);
+					} catch (e) {}
+				}
 				hideSvg(null);
 				clearCanvases();
 				return;
