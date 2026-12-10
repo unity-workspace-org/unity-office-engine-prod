@@ -476,6 +476,7 @@
 			startAngle: Math.atan2(p.y - g.center.y, p.x - g.center.x),
 			baseAngle: g.angle,
 			deltaDeg: 0,
+			moved: false,
 			preview: g,
 			captured: event.currentTarget
 		};
@@ -503,6 +504,7 @@
 		event.preventDefault();
 		var g = drag.g;
 		var p = hostPoint(event);
+		if (!drag.moved && Math.abs(p.x - drag.start.x) + Math.abs(p.y - drag.start.y) > 2) drag.moved = true;
 		if (drag.kind === -1) {
 			var mx = p.x - drag.start.x;
 			var my = p.y - drag.start.y;
@@ -530,58 +532,56 @@
 		resizePreview(drag, p);
 	}
 
+	// The core resizes Writer graphics through their axis-aligned handles:
+	// a drag scales the selection bounding box uniformly about the opposite
+	// bbox corner or edge. Mirror that here so the overlay and the rendered
+	// picture never diverge on pointerup.
+	function bboxHandlePoints(b) {
+		var cx = (b.v1X + b.v2X) / 2;
+		var cy = (b.v1Y + b.v3Y) / 2;
+		return {
+			1: { x: b.v1X, y: b.v1Y },
+			2: { x: cx, y: b.v1Y },
+			3: { x: b.v2X, y: b.v1Y },
+			4: { x: b.v1X, y: cy },
+			5: { x: b.v2X, y: cy },
+			6: { x: b.v1X, y: b.v3Y },
+			7: { x: cx, y: b.v3Y },
+			8: { x: b.v2X, y: b.v3Y }
+		};
+	}
+
 	function resizePreview(drag, p) {
 		var g = drag.g;
-		var kind = drag.kind;
-		var local = rot(p.x - g.center.x, p.y - g.center.y, -g.rad);
-		var hw = g.width / 2;
-		var hh = g.height / 2;
-		var units = {
-			1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0],
-			5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1]
+		var b = g.b;
+		var points = bboxHandlePoints(b);
+		var start = points[drag.kind];
+		var opposite = { 1: 8, 2: 7, 3: 6, 4: 5, 5: 4, 6: 3, 7: 2, 8: 1 }[drag.kind];
+		var anchor = points[opposite];
+		if (!start || !anchor) return;
+		var ax = start.x - anchor.x;
+		var ay = start.y - anchor.y;
+		var denom = ax * ax + ay * ay;
+		if (!(denom > 0)) return;
+		// Project the pointer onto the anchor-to-handle diagonal. The core
+		// uses the same ratio for both axes when it preserves the aspect.
+		var scale = ((p.x - anchor.x) * ax + (p.y - anchor.y) * ay) / denom;
+		scale = Math.max(0.05, scale);
+		drag.scale = scale;
+		drag.bboxAnchor = anchor;
+		drag.bboxStart = start;
+		var center0 = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
+		var center = {
+			x: anchor.x + (center0.x - anchor.x) * scale,
+			y: anchor.y + (center0.y - anchor.y) * scale
 		};
-		var unit = units[kind];
-		if (!unit) return;
-		var isCorner = kind === 1 || kind === 3 || kind === 6 || kind === 8;
-		var anchorX = -unit[0] * hw;
-		var anchorY = -unit[1] * hh;
-		var newW = g.width;
-		var newH = g.height;
-		var centerLocal = { x: 0, y: 0 };
-		if (isCorner) {
-			var dx = local.x - anchorX;
-			var dy = local.y - anchorY;
-			var sx = Math.abs(dx) / g.width;
-			var sy = Math.abs(dy) / g.height;
-			var scale = Math.max(sx, sy);
-			scale = Math.max(0.05, scale);
-			newW = g.width * scale;
-			newH = g.height * scale;
-			var signX = dx >= 0 ? 1 : -1;
-			var signY = dy >= 0 ? 1 : -1;
-			centerLocal.x = anchorX + signX * newW / 2;
-			centerLocal.y = anchorY + signY * newH / 2;
-		} else if (kind === 2 || kind === 7) {
-			var signY2 = unit[1] < 0 ? 1 : -1;
-			newH = Math.max(MIN_SIZE, Math.abs(local.y - anchorY));
-			centerLocal.x = 0;
-			centerLocal.y = anchorY + signY2 * newH / 2;
-		} else {
-			var signX2 = unit[0] < 0 ? 1 : -1;
-			newW = Math.max(MIN_SIZE, Math.abs(local.x - anchorX));
-			centerLocal.x = anchorX + signX2 * newW / 2;
-			centerLocal.y = 0;
-		}
-		var offset = rot(centerLocal.x, centerLocal.y, g.rad);
-		var center = { x: g.center.x + offset.x, y: g.center.y + offset.y };
+		var newW = g.width * scale;
+		var newH = g.height * scale;
+		if (newW < MIN_SIZE || newH < MIN_SIZE) return;
 		var preview = makeGeometry(g.s, g.gs, center, newW, newH, g.angle, g.rad, g.b);
 		drag.preview = preview;
 		state.preview = preview;
-		var sx2 = newW / g.width;
-		var sy2 = newH / g.height;
-		var dx2 = center.x - g.center.x;
-		var dy2 = center.y - g.center.y;
-		showSvg(g, null, sx2, sy2, dx2, dy2);
+		showSvg(g, null, scale, scale, center.x - center0.x, center.y - center0.y);
 		layout(preview);
 	}
 
@@ -614,6 +614,12 @@
 		try { if (drag.captured && drag.captured.releasePointerCapture) drag.captured.releasePointerCapture(drag.pointerId); } catch (e) {}
 		var preview = drag.preview;
 		if (!preview) { state.preview = null; hideSvg(drag.g); return; }
+		if (!drag.moved) {
+			hideSvg(drag.g);
+			state.preview = null;
+			state.lastKey = '';
+			return;
+		}
 		if (drag.kind === 0) {
 			var delta = drag.deltaDeg || 0;
 			var center = drag.g.gs.rectangle.center;
@@ -635,14 +641,20 @@
 				TransformPosY: { type: 'long', value: pos.y }
 			});
 		} else {
-			var unit = { 1: [-1, -1], 2: [0, -1], 3: [1, -1], 4: [-1, 0], 5: [1, 0], 6: [-1, 1], 7: [0, 1], 8: [1, 1] }[drag.kind];
-			var hw = preview.width / 2;
-			var hh = preview.height / 2;
-			var localX = unit[0] * hw;
-			var localY = unit[1] * hh;
-			var off = rot(localX, localY, preview.rad);
-			var point = { x: preview.center.x + off.x, y: preview.center.y + off.y };
-			var twips = pointsToTwips(preview, point);
+			var scale = drag.scale || 1;
+			var anchor = drag.bboxAnchor;
+			var start = drag.bboxStart;
+			if (!anchor || !start || Math.abs(scale - 1) < 0.002) {
+				hideSvg(preview);
+				state.preview = null;
+				state.lastKey = '';
+				return;
+			}
+			var point = {
+				x: anchor.x + (start.x - anchor.x) * scale,
+				y: anchor.y + (start.y - anchor.y) * scale
+			};
+			var twips = pointsToTwips(drag.g, point);
 			app().map.sendUnoCommand('.uno:MoveShapeHandle', {
 				HandleNum: { type: 'long', value: drag.kind - 1 },
 				NewPosX: { type: 'long', value: twips.x },
