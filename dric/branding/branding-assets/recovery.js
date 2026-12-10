@@ -15,7 +15,7 @@
 
 	window.__UNITY_RECOVERY_ACTIVE = true;
 
-	var VERSION = '20261210-1';
+	var VERSION = '20261210-2';
 	var RECOVERY_KEY = 'unity_editor_recovery_at';
 	var COUNT_KEY = 'unity_editor_recovery_count';
 	var MAX_ATTEMPTS = 2;
@@ -189,18 +189,25 @@
 			'</div>';
 	}
 
-	function showFallback(title, message, allowReadonly) {
+	function showFallback(title, message, allowReadonly, retryUrl) {
 		var el = overlay();
+		var retry = retryUrl || '';
 		el.innerHTML =
 			'<div class="unity-reconnect-card">' +
 			'<div class="unity-reconnect-title">' + title + '</div>' +
 			'<div class="unity-reconnect-text">' + message + '</div>' +
 			'<div class="unity-reconnect-actions">' +
-			(allowReadonly ? '<button id="unity-open-readonly">Open read-only</button>' : '') +
-			'<button id="unity-reload"' + (allowReadonly ? ' class="secondary"' : '') + '>Reload</button>' +
+			(retry ? '<button id="unity-retry">Retry editing</button>' : '') +
+			(allowReadonly ? '<button id="unity-open-readonly" class="secondary">Open read-only</button>' : '') +
 			'<button id="unity-back" class="secondary">Back to Drive</button>' +
 			'</div></div>';
 
+		var retryButton = document.getElementById('unity-retry');
+		if (retryButton) {
+			retryButton.onclick = function () {
+				window.location.replace(retry || backUrl());
+			};
+		}
 		var readonly = document.getElementById('unity-open-readonly');
 		if (readonly) {
 			readonly.onclick = function () {
@@ -208,8 +215,6 @@
 				window.location.replace(target);
 			};
 		}
-		var reload = document.getElementById('unity-reload');
-		if (reload) reload.onclick = function () { window.location.reload(); };
 		var back = document.getElementById('unity-back');
 		if (back) back.onclick = function () { window.location.replace(backUrl()); };
 	}
@@ -220,7 +225,8 @@
 			showFallback(
 				'Reconnect failed',
 				'We could not reopen this document automatically. Please go back and open it again.',
-				reason === 'lock'
+				reason === 'lock',
+				''
 			);
 			return;
 		}
@@ -245,8 +251,9 @@
 		if (navigator.onLine === false) {
 			showFallback(
 				'You are offline',
-				'Reconnect to the network and click Reload. Your last saved version is safe in Drive.',
-				reason === 'lock'
+				'Reconnect to the network and click Retry. Your last saved version is safe in Drive.',
+				reason === 'lock',
+				reopenUrl()
 			);
 			return;
 		}
@@ -255,8 +262,11 @@
 		if (state.count >= MAX_ATTEMPTS) {
 			showFallback(
 				'Still reconnecting',
-				'We could not restore the editor session automatically. Your last saved version is safe in Drive.',
 				reason === 'lock'
+					? 'The document is still locked or the session could not be renewed. Retry to open it for editing, or open it read-only without losing your last saved version.'
+					: 'We could not restore the editor session automatically. Your last saved version is safe in Drive.',
+				reason === 'lock',
+				reopenUrl()
 			);
 			return;
 		}
@@ -299,17 +309,122 @@
 		L.Evented.prototype.__unityRecovery = true;
 	}
 
+	// Permission.js shows lock failures through uiManager.showConfirmModal(),
+	// not through map.fire('error'). Intercept the confirmation before the
+	// JSDialog is built so the user never sees the raw "could not be locked"
+	// dialog.
+	function installLockModalHook() {
+		var ui = window.app && window.app.map && window.app.map.uiManager;
+		if (!ui || typeof ui.showConfirmModal !== 'function' || ui.__unityLockModalHook)
+			return;
+		ui.__unityLockModalHook = true;
+		var original = ui.showConfirmModal;
+		ui.showConfirmModal = function (id, title, message, buttonText, callback, hideCancelButton) {
+			var text = String(message || '');
+			if (
+				id === 'lock_failed_message' ||
+				/could not be locked|opened in read-only mode/i.test(text)
+			) {
+				recover('lock');
+				return;
+			}
+			return original.apply(this, arguments);
+		};
+	}
+
+	var DIALOG_SELECTOR =
+		'.jsdialog-window, .jsdialog-overlay, .jsdialog-container, .jsdialog, ' +
+		'.ui-dialog, .ui-dialog-content, .cool-dialog, .modal-dialog, ' +
+		'.vex, .vex-content, .modal, [role="dialog"]';
+
+	function lockDialogInNode(node) {
+		if (!node || node.nodeType !== 1) return false;
+		var candidates = [];
+		try {
+			if (node.matches && node.matches(DIALOG_SELECTOR)) candidates.push(node);
+			if (node.querySelectorAll) {
+				var found = node.querySelectorAll(DIALOG_SELECTOR);
+				for (var i = 0; i < found.length; i++) candidates.push(found[i]);
+			}
+		} catch (e) {
+			return false;
+		}
+
+		for (var j = 0; j < candidates.length; j++) {
+			var el = candidates[j];
+			if (!el || !el.isConnected) continue;
+			var text = String(el.textContent || '').trim();
+			if (!/could not be locked|opened in read-only mode/i.test(text)) continue;
+			var modal =
+				el.closest('.jsdialog-window') ||
+				el.closest('.jsdialog-overlay') ||
+				el.closest('.ui-dialog') ||
+				el.closest('.cool-dialog') ||
+				el.closest('.modal-dialog') ||
+				el.closest('.vex-content') ||
+				el.closest('.vex') ||
+				el.closest('.modal') ||
+				el.closest('[role="dialog"]') ||
+				el;
+			if (modal && modal.isConnected) {
+				try { modal.remove(); } catch (e) {}
+			}
+			recover('lock');
+			return true;
+		}
+		return false;
+	}
+
+	// MutationObserver catches the lock JSDialog before it can be painted.
+	// The bounded poll below is only a fallback for dialogs already in the DOM
+	// or inserted without a childList mutation we can see.
+	function installLockDialogObserver() {
+		if (window.__UNITY_LOCK_OBSERVER) return;
+		window.__UNITY_LOCK_OBSERVER = true;
+
+		if (typeof window.MutationObserver === 'function') {
+			var observer = new MutationObserver(function (mutations) {
+				for (var i = 0; i < mutations.length; i++) {
+					var mutation = mutations[i];
+					if (mutation.type !== 'childList' || !mutation.addedNodes) continue;
+					for (var j = 0; j < mutation.addedNodes.length; j++) {
+						if (lockDialogInNode(mutation.addedNodes[j])) return;
+					}
+				}
+			});
+			var startObserving = function () {
+				if (document.body) observer.observe(document.body, { childList: true, subtree: true });
+			};
+			if (document.body) startObserving();
+			else document.addEventListener('DOMContentLoaded', startObserving);
+		}
+
+		var polls = 0;
+		var pollTimer = window.setInterval(function () {
+			polls++;
+			if (!document.hidden) lockDialogInNode(document.body);
+			if (polls >= 300) window.clearInterval(pollTimer);
+		}, 2000);
+	}
+
 	var patches = 0;
 	var patchTimer = window.setInterval(function () {
 		patches++;
 		installLegacyPatch();
+		installLockModalHook();
 		if (patches >= 300) window.clearInterval(patchTimer);
 	}, 100);
 	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', installLegacyPatch);
+		document.addEventListener('DOMContentLoaded', function () {
+			installLegacyPatch();
+			installLockModalHook();
+		});
 	} else {
 		installLegacyPatch();
+		installLockModalHook();
 	}
+
+	installLockDialogObserver();
 
 	// A successful editor session should not leave a stale attempt count that
 	// makes a later, unrelated blip exhaust the retry budget.
