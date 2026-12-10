@@ -103,6 +103,38 @@
 	var context = null;
 	var lastKey = '';
 	var lastClear = false;
+	var aspectMemory = {};
+
+	function docHash() {
+		var text = String(window.location.search || '');
+		var hash = 0;
+		for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+		return (hash >>> 0).toString(36);
+	}
+
+	function aspectKey(id) {
+		return 'unity-img-aspect:' + docHash() + ':' + id;
+	}
+
+	function readAspect(id) {
+		if (!id) return 0;
+		if (Object.prototype.hasOwnProperty.call(aspectMemory, id)) return aspectMemory[id];
+		try {
+			var value = Number(window.localStorage.getItem(aspectKey(id))) || 0;
+			aspectMemory[id] = value;
+			return value;
+		} catch (e) {
+			return 0;
+		}
+	}
+
+	function writeAspect(id, ratio) {
+		if (!id || !(ratio > 0)) return;
+		aspectMemory[id] = ratio;
+		try {
+			window.localStorage.setItem(aspectKey(id), String(ratio));
+		} catch (e) {}
+	}
 
 	function findSection() {
 		try {
@@ -168,13 +200,33 @@
 			return;
 		}
 		var gs = window.app && window.app.definitions && window.app.definitions.graphicSelection;
-		var sr = s.sectionProperties && s.sectionProperties.shapeRectangleProperties;
 		var angle = gs ? Number(gs.selectionAngle || 0) / 100 : 0;
 		var cx = (r.v1X + r.v2X) / 2;
 		var cy = (r.v1Y + r.v3Y) / 2;
-		var width = (sr && Number(sr.width)) || (r.v2X - r.v1X);
-		var height = (sr && Number(sr.height)) || (r.v3Y - r.v1Y);
+		var W = r.v2X - r.v1X;
+		var H = r.v3Y - r.v1Y;
 		var rad = angle * Math.PI / 180;
+		var cosAbs = Math.abs(Math.cos(rad));
+		var sinAbs = Math.abs(Math.sin(rad));
+		var denom = cosAbs * cosAbs - sinAbs * sinAbs;
+		var id = gs && gs.extraInfo && gs.extraInfo.id;
+		var aspect = readAspect(id);
+		var width = W;
+		var height = H;
+		if (aspect > 0) {
+			var hFromW = W / (aspect * cosAbs + sinAbs);
+			var hFromH = H / (aspect * sinAbs + cosAbs);
+			height = (hFromW + hFromH) / 2;
+			width = aspect * height;
+		} else if (Math.abs(denom) > 0.02) {
+			var derivedW = (W * cosAbs - H * sinAbs) / denom;
+			var derivedH = (H * cosAbs - W * sinAbs) / denom;
+			if (derivedW > 0 && derivedH > 0) {
+				width = derivedW;
+				height = derivedH;
+				writeAspect(id, derivedW / derivedH);
+			}
+		}
 		var cos = Math.cos(rad);
 		var sin = Math.sin(rad);
 		var hw = width / 2;
