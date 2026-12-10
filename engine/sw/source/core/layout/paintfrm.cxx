@@ -4271,15 +4271,22 @@ void SwFlyFrame::PaintSwFrame(vcl::RenderContext& rRenderContext, SwRect const& 
     gProp.pSLines->LockLines(true);
     BorderLinesGuard blg; // this should not paint borders added from PaintBaBo
 
+    const SwNoTextFrame *pNoText = Lower() && Lower()->IsNoTextFrame()
+                                                ? static_cast<const SwNoTextFrame*>(Lower()) : nullptr;
+
     SwRect aRect( rRect );
     aRect.Intersection_( getFrameArea() );
+
+    // A rotated inline picture is painted from its transformed bounding box,
+    // which can extend beyond the outer fly frame. Pass the unclipped paint
+    // rectangle to the lower; it applies the rotated bounding-box clip itself.
+    SwRect aLowerRect( aRect );
+    if ( pNoText && pNoText->isTransformableSwFrame() )
+        aLowerRect = rRect;
 
     rRenderContext.Push( vcl::PushFlags::CLIPREGION );
     rRenderContext.SetClipRegion();
     const SwPageFrame* pPage = FindPageFrame();
-
-    const SwNoTextFrame *pNoText = Lower() && Lower()->IsNoTextFrame()
-                                                ? static_cast<const SwNoTextFrame*>(Lower()) : nullptr;
 
     bool bIsChart = false; //#i102950# don't paint additional borders for charts
     //check whether we have a chart
@@ -4493,7 +4500,7 @@ void SwFlyFrame::PaintSwFrame(vcl::RenderContext& rRenderContext, SwRect const& 
         }
     }
 
-    SwLayoutFrame::PaintSwFrame( rRenderContext, aRect );
+    SwLayoutFrame::PaintSwFrame( rRenderContext, aLowerRect );
 
     Validate();
 
