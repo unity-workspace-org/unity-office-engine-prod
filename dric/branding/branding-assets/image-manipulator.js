@@ -15,7 +15,7 @@
 	if (window.__UNITY_IMAGE_MANIPULATOR) return;
 	window.__UNITY_IMAGE_MANIPULATOR = true;
 
-	var VERSION = '20261210-manip7';
+	var VERSION = '20261210-manip8';
 	var ROOT_ID = 'unity-image-manipulator';
 	var FRAME_ID = 'unity-image-manipulator-frame';
 	var SHADOW_ID = 'unity-image-manipulator-shadow';
@@ -42,6 +42,7 @@
 		section: null,
 		drag: null,
 		preview: null,
+		previewHasImage: false,
 		lastKey: '',
 		aspectMemory: {},
 		hiddenSubs: []
@@ -334,7 +335,7 @@
 		ctx.lineWidth = 1;
 		ctx.stroke();
 		ctx.restore();
-		if (preview && state.shadow && state.shadowCtx) {
+		if (preview && state.previewHasImage && state.shadow && state.shadowCtx) {
 			var sctx = resizeCanvas(state.shadow, host);
 			sctx.clearRect(0, 0, state.shadow.width, state.shadow.height);
 			// The live SVG ghost sits above the page canvas, but the original
@@ -453,10 +454,82 @@
 		if (old && old.style.display !== 'none') old.style.display = 'none';
 	}
 
+	function svgReady(g) {
+		var s = g && g.s;
+		var svg = s && s.sectionProperties && s.sectionProperties.svg;
+		return !!(svg && svg.children && svg.children[0] && svg.children[0].children.length > 0);
+	}
+
+	// After a reload the core can fail to send the picture SVG for Writer
+	// graphics. Take a snapshot of the rendered page canvas clipped to the
+	// picture polygon, so the live preview still shows the picture itself.
+	function seedPreviewSvg(g) {
+		if (svgReady(g)) return true;
+		var s = g && g.s;
+		var svg = s && s.sectionProperties && s.sectionProperties.svg;
+		var source = document.getElementById('document-canvas');
+		if (!svg || !source || !source.width || !source.height) return false;
+		var host = document.getElementById('canvas-container');
+		var hostRect = host ? host.getBoundingClientRect() : { left: 0, top: 0 };
+		var sourceRect = source.getBoundingClientRect();
+		if (!(sourceRect.width > 0) || !(sourceRect.height > 0)) return false;
+		var b = g.b;
+		var W = b.v2X - b.v1X;
+		var H = b.v3Y - b.v1Y;
+		if (!(W > 0) || !(H > 0)) return false;
+		var ratio = Math.min(source.width / sourceRect.width, source.height / sourceRect.height, 2);
+		var canvas = document.createElement('canvas');
+		canvas.width = Math.max(1, Math.round(W * ratio));
+		canvas.height = Math.max(1, Math.round(H * ratio));
+		var ctx = canvas.getContext('2d');
+		if (!ctx) return false;
+		ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+		ctx.beginPath();
+		for (var i = 0; i < g.corners.length; i++) {
+			var x = g.corners[i].x - b.v1X;
+			var y = g.corners[i].y - b.v1Y;
+			if (i === 0) ctx.moveTo(x, y);
+			else ctx.lineTo(x, y);
+		}
+		ctx.closePath();
+		ctx.clip();
+		var sx = (b.v1X + hostRect.left - sourceRect.left) * (source.width / sourceRect.width);
+		var sy = (b.v1Y + hostRect.top - sourceRect.top) * (source.height / sourceRect.height);
+		var sw = W * (source.width / sourceRect.width);
+		var sh = H * (source.height / sourceRect.height);
+		try {
+			ctx.drawImage(source, sx, sy, sw, sh, 0, 0, W, H);
+			var url = canvas.toDataURL('image/png');
+			svg.innerHTML =
+				'<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" preserveAspectRatio="none">' +
+				'<image href="' + url + '" width="' + W + '" height="' + H + '" preserveAspectRatio="none"></image>' +
+				'</svg>';
+		} catch (e) { return false; }
+		var child = svg.children[0];
+		if (!child) return false;
+		child.style.width = '100%';
+		child.style.height = '100%';
+		child.style.transformOrigin = 'center center';
+		svg.style.width = W + 'px';
+		svg.style.height = H + 'px';
+		svg.style.left = b.v1X + 'px';
+		svg.style.top = b.v1Y + 'px';
+		return true;
+	}
+
 	function showSvg(g, deltaDeg, scaleX, scaleY, dx, dy) {
 		var s = g && g.s;
 		if (!s || !s.sectionProperties || !s.sectionProperties.svg) return;
 		var svg = s.sectionProperties.svg;
+		if (!svgReady(g)) {
+			// After a reload the core can fail to hand back the SVG snapshot
+			// (for example for inline Writer pictures). Keep the picture visible
+			// and let the frame carry the live preview in that case.
+			svg.style.display = 'none';
+			state.previewHasImage = false;
+			return;
+		}
+		state.previewHasImage = true;
 		try { if (typeof s.showSVG === 'function') s.showSVG(); } catch (e) {}
 		svg.style.display = '';
 		svg.style.opacity = '1';
@@ -482,6 +555,12 @@
 		var s = g && g.s;
 		if (!s || !s.sectionProperties || !s.sectionProperties.svg) return;
 		var svg = s.sectionProperties.svg;
+		if (!svgReady(g)) {
+			svg.style.display = 'none';
+			state.previewHasImage = false;
+			return;
+		}
+		state.previewHasImage = true;
 		try { if (typeof s.showSVG === 'function') s.showSVG(); } catch (e) {}
 		svg.style.display = '';
 		svg.style.opacity = '1';
@@ -492,6 +571,7 @@
 		if (child) child.style.transform = '';
 	}
 	function hideSvg(g) {
+		state.previewHasImage = false;
 		var s = g && g.s;
 		if (!s) s = state.section;
 		if (!s || !s.sectionProperties || !s.sectionProperties.svg) return;
@@ -538,6 +618,7 @@
 		window.addEventListener('pointermove', onPointerMove, { passive: false });
 		window.addEventListener('pointerup', onPointerUp, { passive: false });
 		window.addEventListener('pointercancel', onPointerUp, { passive: false });
+		seedPreviewSvg(g);
 		if (kind === 0) showSvg(g, 0, null, null, 0, 0);
 		else if (kind === -1) showSvgMove(g, 0, 0);
 		else showSvg(g, null, 1, 1, 0, 0);
