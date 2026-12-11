@@ -378,7 +378,7 @@ window.L.CanvasTileLayer = window.L.Layer.extend({
 		zIndex: null,
 		bounds: null,
 
-		previewInvalidationTimeout: 1000,
+		previewInvalidationTimeout: 120,
 	},
 
 	_pngCache: [],
@@ -1403,7 +1403,9 @@ window.L.CanvasTileLayer = window.L.Layer.extend({
 			const offset = new cool.Point(command.width, command.height);
 			const bottomRightTwips = topLeftTwips.add(offset);
 			this._previewInvalidations.push(new cool.Bounds(topLeftTwips, bottomRightTwips));
-			// 1s after the last invalidation, update the preview
+			// Shortly after the last invalidation, update the preview. The slide
+			// sorter is expected to follow the canvas closely; the old 1s delay
+			// made the thumbnail visibly lag behind the edited slide.
 			clearTimeout(this._previewInvalidator);
 			this._previewInvalidator = setTimeout(window.L.bind(this._invalidatePreviews, this), this.options.previewInvalidationTimeout);
 		}

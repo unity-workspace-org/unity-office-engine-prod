@@ -193,6 +193,15 @@ window.L.Map.include({
 			}
 		}
 
+		// The selected slide is the one the user is looking at. Put it at the
+		// head of the queue so a burst of background previews cannot delay it.
+		const selectedPart = this._docLayer ? this._docLayer._selectedPart : -1;
+		if (selectedPart >= 0 && this._previewQueue.length > 1) {
+			this._previewQueue.sort(function (a, b) {
+				return (a[0] === selectedPart ? 0 : 1) - (b[0] === selectedPart ? 0 : 1);
+			});
+		}
+
 		var previewParts = [];
 		// take 3 requests from the queue:
 		while (this._previewRequestsOnFly < 3) {

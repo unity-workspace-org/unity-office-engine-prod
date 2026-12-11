@@ -2332,8 +2332,50 @@ function installUnityDownloadHook() {
 	return true;
 }
 
+// Keep the slide sorter thumbnail close to the canvas. The bitmap preview
+// path waits for previewInvalidationTimeout before requesting a render; one
+// second makes the thumbnail visibly lag. Prioritise the selected slide and
+// shorten the debounce for presentations/drawings. The engine source carries
+// the same defaults for future full builds; this runtime hook covers the
+// currently deployed derived branding image.
+function installImpressPreviewTuning() {
+	var map = window.app && window.app.map;
+	if (!map) return false;
+
+	function apply() {
+		var layer = map._docLayer;
+		if (!layer || !layer.options) return false;
+		var type = '';
+		try { type = map.getDocType ? map.getDocType() : ''; } catch (e) {}
+		if (type !== 'presentation' && type !== 'drawing') return false;
+		layer.options.previewInvalidationTimeout = 120;
+		if (!map._unityPreviewQueuePriority) {
+			map._unityPreviewQueuePriority = true;
+			var original = map._processPreviewQueue;
+			map._processPreviewQueue = function () {
+				try {
+					var selected = this._docLayer ? this._docLayer._selectedPart : -1;
+					if (selected >= 0 && this._previewQueue && this._previewQueue.length > 1) {
+						this._previewQueue.sort(function (a, b) {
+							return (a[0] === selected ? 0 : 1) - (b[0] === selected ? 0 : 1);
+						});
+					}
+				} catch (e) {}
+				return original.apply(this, arguments);
+			};
+		}
+		return true;
+	}
+
+	if (apply()) return true;
+	try { map.once('doclayerinit', apply); } catch (e) {}
+	return false;
+}
+
 function hookNativeIntegration() {
 	if (!window.app || !window.app.map) return;
+
+	installImpressPreviewTuning();
 
 	// Hook openSaveAs
 	window.app.map.openSaveAs = function(format) {

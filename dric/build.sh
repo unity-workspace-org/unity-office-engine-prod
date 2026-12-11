@@ -146,7 +146,7 @@ if css not in s or js not in s:
     raise SystemExit('branding placeholders missing from cool.html')
 recovery = '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding-assets/recovery.js?v=20261212-renameext"></script>'
 s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css?v=20261210-lockfix" />')
-s = s.replace(js, recovery + '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261212-saveas"></script>')
+s = s.replace(js, recovery + '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261212-preview"></script>')
 cool.write_text(s)
 PY
   mkdir -p "$DIST/images"
