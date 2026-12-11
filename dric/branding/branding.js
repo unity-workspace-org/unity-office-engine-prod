@@ -75,8 +75,6 @@
 // play it, convert it to MP4/H.264 through the media transcoder before the
 // editor sends it to the document.
 (function installVideoInsertNormalizer() {
-	var attempts = 0;
-
 	function snack(message) {
 		try {
 			var map = window.app && window.app.map;
@@ -139,7 +137,8 @@
 	}
 
 	async function onChange(event) {
-		var input = event.currentTarget;
+		var input = event.target;
+		if (!input || input.id !== 'insertmultimedia') return;
 		var file = input.files && input.files[0];
 		if (!file || file.__unitySkipVideoProbe) return;
 
@@ -173,14 +172,11 @@
 	}
 
 	function install() {
-		var input = document.getElementById('insertmultimedia');
-		if (!input) {
-			if (++attempts < 120) setTimeout(install, 500);
-			return;
-		}
-		if (input.__unityVideoNormalizer) return;
-		input.__unityVideoNormalizer = true;
-		input.addEventListener('change', onChange, true);
+		// Document capture runs before the editor's own change listener on
+		// #insertmultimedia, even when that listener was registered first.
+		if (document.__unityVideoChangeCapture) return;
+		document.__unityVideoChangeCapture = true;
+		document.addEventListener('change', onChange, true);
 	}
 
 	if (document.readyState === 'loading')
