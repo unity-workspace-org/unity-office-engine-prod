@@ -45,8 +45,20 @@
 		a.socket.__unityFrameBudget = true;
 		var original = a.socket.sendMessage.bind(a.socket);
 		a.socket.sendMessage = function (msg) {
-			if (typeof msg === 'string' && msg.indexOf('rendershapeselection') === 0)
+			if (typeof msg === 'string' && msg.indexOf('rendershapeselection') === 0) {
+				// Bitmap selections embed the whole picture in the SVG and can
+				// exceed the edge message budget. Text and vector shapes produce
+				// a small SVG, and their live preview is what makes a text box
+				// follow the pointer while moving/resizing.
+				var info = null;
+				try {
+					info = window.app.definitions.graphicSelection.extraInfo;
+				} catch (e) {}
+				var mime = info && info.mimeType ? String(info.mimeType) : '';
+				if (!mime || mime.indexOf('image/') !== 0)
+					return original(msg);
 				return;
+			}
 			return original(msg);
 		};
 	}
@@ -82,7 +94,11 @@
 		try {
 			var a = window.app;
 			if (a && a.map && typeof a.map.on === 'function')
-				a.map.on('graphicselection', function () { setTimeout(ensure, 0); setTimeout(ensure, 300); });
+				a.map.on('graphicselection', function () {
+					ensure();
+					setTimeout(ensure, 0);
+					setTimeout(ensure, 300);
+				});
 		} catch (e) {}
 	}
 	if (document.readyState === 'loading')
@@ -91,50 +107,65 @@
 		start();
 })();
 
+// --- SHAPE DRAG SVG GUARD ---------------------------------------------------
+// rendershapeselection is skipped above, so the real drag SVG never arrives
+// and the handles section may still have no SVG when a drag starts.
+// ShapeHandleScalingSubSection.onMouseMove() dereferences it without a guard;
+// a missing SVG then throws and freezes the drag mid-gesture. Install the
+// placeholder before the original handler runs.
+(function installShapeDragGuard() {
+	var attempts = 0;
+
+	function ensurePlaceholder(parent) {
+		if (!parent || !parent.sectionProperties || parent.sectionProperties.svg)
+			return;
+		if (typeof parent.setSVG === 'function')
+			parent.setSVG('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>');
+	}
+
+	function install() {
+		var a = window.app;
+		var C = a && a.definitions && a.definitions.shapeHandleScalingSubSection;
+		if (!C || !C.prototype || typeof C.prototype.onMouseMove !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		var proto = C.prototype;
+		if (proto.__unitySvgGuard) return;
+		proto.__unitySvgGuard = true;
+		var original = proto.onMouseMove;
+		proto.onMouseMove = function (point, distance, e) {
+			try {
+				ensurePlaceholder(this.sectionProperties && this.sectionProperties.parentHandlerSection);
+			} catch (err) {}
+			return original.call(this, point, distance, e);
+		};
+	}
+
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
 
 // --- PERSISTENT NATIVE SELECTION FRAME --------------------------------------
 // The native frame is a rotated quad (v1..v4), but it is only repainted when
-// the handles section happens to redraw. Keep the real quad on a transparent
+// the handles section happens to redraw. Keep the live quad on a transparent
 // overlay so the frame stays visible after rotate/resize. The native frame
 // method is silenced to avoid drawing the same quad twice.
+//
+// The quad is derived from the live corner handles whenever they exist. They
+// are repositioned on every drag frame, so the dashed frame cannot lag behind
+// a resize or stay locked to a stale aspect ratio. Body drags use the core
+// rectangle plus the live drag distance, and rotation uses the core rectangle
+// because the handles themselves do not move until the rotation is committed.
 (function installPersistentSelectionFrame() {
 	var section = null;
 	var canvas = null;
 	var context = null;
 	var lastKey = '';
 	var lastClear = false;
-	var aspectMemory = {};
-
-	function docHash() {
-		var text = String(window.location.search || '');
-		var hash = 0;
-		for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-		return (hash >>> 0).toString(36);
-	}
-
-	function aspectKey(id) {
-		return 'unity-img-aspect:' + docHash() + ':' + id;
-	}
-
-	function readAspect(id) {
-		if (!id) return 0;
-		if (Object.prototype.hasOwnProperty.call(aspectMemory, id)) return aspectMemory[id];
-		try {
-			var value = Number(window.localStorage.getItem(aspectKey(id))) || 0;
-			aspectMemory[id] = value;
-			return value;
-		} catch (e) {
-			return 0;
-		}
-	}
-
-	function writeAspect(id, ratio) {
-		if (!id || !(ratio > 0)) return;
-		aspectMemory[id] = ratio;
-		try {
-			window.localStorage.setItem(aspectKey(id), String(ratio));
-		} catch (e) {}
-	}
 
 	function findSection() {
 		try {
@@ -183,6 +214,84 @@
 		lastKey = '';
 	}
 
+	function dpi() {
+		try {
+			return (window.app && window.app.dpiScale) || window.devicePixelRatio || 1;
+		} catch (e) {
+			return 1;
+		}
+	}
+
+	// Corner handles: kind 1 = top-left, 3 = top-right, 6 = bottom-left,
+	// 8 = bottom-right. Their positions are already in canvas pixels and are
+	// updated by ShapeHandleScalingSubSection.moveHandlesOnDrag() on every
+	// pointer move.
+	function liveCorners(s) {
+		var subs = s.sectionProperties && s.sectionProperties.subSections;
+		if (!subs || !subs.length) return null;
+		var dpr = dpi();
+		var found = {};
+		for (var i = 0; i < subs.length; i++) {
+			var sub = subs[i];
+			var own = sub.sectionProperties && sub.sectionProperties.ownInfo;
+			var kind = own && own.kind;
+			if (kind !== '1' && kind !== '3' && kind !== '6' && kind !== '8')
+				continue;
+			var size = sub.size || [0, 0];
+			var left = sub.myTopLeft ? sub.myTopLeft[0] : 0;
+			var top = sub.myTopLeft ? sub.myTopLeft[1] : 0;
+			found[kind] = [
+				(left + size[0] * 0.5) / dpr,
+				(top + size[1] * 0.5) / dpr
+			];
+		}
+		if (!found['1'] || !found['3'] || !found['6'] || !found['8'])
+			return null;
+		return [found['1'], found['3'], found['8'], found['6']];
+	}
+
+	function boxCorners(s, r) {
+		var cfg = window.app && window.app.definitions && window.app.definitions.graphicSelection;
+		var sr = s.sectionProperties && s.sectionProperties.shapeRectangleProperties;
+		var dpr = dpi();
+		var cx = (r.v1X + r.v2X + r.v3X + r.v4X) / 4 / dpr;
+		var cy = (r.v1Y + r.v2Y + r.v3Y + r.v4Y) / 4 / dpr;
+		var width = sr && isFinite(sr.width) && sr.width > 0
+			? sr.width / dpr
+			: (r.v2X - r.v1X) / dpr;
+		var height = sr && isFinite(sr.height) && sr.height > 0
+			? sr.height / dpr
+			: (r.v3Y - r.v1Y) / dpr;
+
+		// While the shape body is dragged, the handles stay at the committed
+		// position. Move the frame by the same live distance the native code
+		// uses, so it follows the pointer instead of appearing frozen.
+		try {
+			var container = window.app && window.app.sectionContainer;
+			if (container && typeof container.isDraggingSomething === 'function' &&
+				container.isDraggingSomething() && container.targetSection === s.name) {
+				var d = (s.sectionProperties && s.sectionProperties.lastDragDistance) || [0, 0];
+				cx += d[0] / dpr;
+				cy += d[1] / dpr;
+			}
+		} catch (e) {}
+
+		var angle = cfg ? Number(cfg.selectionAngle || 0) / 100 : 0;
+		var rad = angle * Math.PI / 180;
+		var cos = Math.cos(rad);
+		var sin = Math.sin(rad);
+		var hw = width / 2;
+		var hh = height / 2;
+		var corners = [
+			[cx - hw * cos + hh * sin, cy - hw * sin - hh * cos],
+			[cx + hw * cos + hh * sin, cy + hw * sin - hh * cos],
+			[cx + hw * cos - hh * sin, cy + hw * sin + hh * cos],
+			[cx - hw * cos - hh * sin, cy - hw * sin + hh * cos]
+		];
+		corners.angle = angle;
+		return corners;
+	}
+
 	function paint() {
 		requestAnimationFrame(paint);
 		if (!ensureCanvas()) return;
@@ -199,45 +308,40 @@
 			if (!lastClear) clear();
 			return;
 		}
-		var gs = window.app && window.app.definitions && window.app.definitions.graphicSelection;
-		var angle = gs ? Number(gs.selectionAngle || 0) / 100 : 0;
-		var cx = (r.v1X + r.v2X) / 2;
-		var cy = (r.v1Y + r.v3Y) / 2;
-		var W = r.v2X - r.v1X;
-		var H = r.v3Y - r.v1Y;
-		var rad = angle * Math.PI / 180;
-		var cosAbs = Math.abs(Math.cos(rad));
-		var sinAbs = Math.abs(Math.sin(rad));
-		var denom = cosAbs * cosAbs - sinAbs * sinAbs;
-		var id = gs && gs.extraInfo && gs.extraInfo.id;
-		var aspect = readAspect(id);
-		var width = W;
-		var height = H;
-		if (aspect > 0) {
-			var hFromW = W / (aspect * cosAbs + sinAbs);
-			var hFromH = H / (aspect * sinAbs + cosAbs);
-			height = (hFromW + hFromH) / 2;
-			width = aspect * height;
-		} else if (Math.abs(denom) > 0.02) {
-			var derivedW = (W * cosAbs - H * sinAbs) / denom;
-			var derivedH = (H * cosAbs - W * sinAbs) / denom;
-			if (derivedW > 0 && derivedH > 0) {
-				width = derivedW;
-				height = derivedH;
-				writeAspect(id, derivedW / derivedH);
-			}
+
+		var target = '';
+		try {
+			target = (window.app.sectionContainer && window.app.sectionContainer.targetSection) || '';
+		} catch (e) {}
+		var angle = 0;
+		var corners = null;
+		if (target !== 'shape-handle-rotation')
+			corners = liveCorners(s);
+		if (!corners) {
+			corners = boxCorners(s, r);
+			angle = corners.angle;
+		} else {
+			try {
+				var cfg = window.app.definitions.graphicSelection;
+				angle = cfg ? Number(cfg.selectionAngle || 0) / 100 : 0;
+			} catch (e) {}
+			// A body drag does not move the corner handles. Apply the live drag
+			// distance to the quad (the committed core rectangle is stale).
+			try {
+				var container = window.app.sectionContainer;
+				if (container && typeof container.isDraggingSomething === 'function' &&
+					container.isDraggingSomething() && container.targetSection === s.name) {
+					var dpr = dpi();
+					var d = (s.sectionProperties && s.sectionProperties.lastDragDistance) || [0, 0];
+					for (var i = 0; i < corners.length; i++) {
+						corners[i][0] += d[0] / dpr;
+						corners[i][1] += d[1] / dpr;
+					}
+				}
+			} catch (e) {}
 		}
-		var cos = Math.cos(rad);
-		var sin = Math.sin(rad);
-		var hw = width / 2;
-		var hh = height / 2;
-		var corners = [
-			[cx - hw * cos + hh * sin, cy - hw * sin - hh * cos],
-			[cx + hw * cos + hh * sin, cy + hw * sin - hh * cos],
-			[cx + hw * cos - hh * sin, cy + hw * sin + hh * cos],
-			[cx - hw * cos - hh * sin, cy - hw * sin + hh * cos]
-		];
-		var key = [cx, cy, width, height, angle, corners.join(';')].join(',');
+
+		var key = corners.join(';') + '|' + angle.toFixed(2);
 		if (key === lastKey && !lastClear) return;
 		lastKey = key;
 		lastClear = false;
@@ -253,11 +357,14 @@
 		context.setLineDash([4, 3]);
 		context.stroke();
 		context.setLineDash([]);
-		var topMidX = cx + hh * sin;
-		var topMidY = cy - hh * cos;
-		context.font = '600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-		context.fillStyle = '#1a73e8';
-		context.fillText(angle.toFixed(1) + '\u00b0', topMidX + sin * 30 + 6, topMidY - cos * 30 + 4);
+
+		if (Math.abs(angle) > 0.05) {
+			var topMidX = (corners[0][0] + corners[1][0]) / 2;
+			var topMidY = (corners[0][1] + corners[1][1]) / 2;
+			context.font = '600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+			context.fillStyle = '#1a73e8';
+			context.fillText(angle.toFixed(1) + '\u00b0', topMidX + 6, topMidY - 10);
+		}
 	}
 
 	requestAnimationFrame(paint);
