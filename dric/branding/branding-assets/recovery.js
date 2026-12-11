@@ -15,7 +15,7 @@
 
 	window.__UNITY_RECOVERY_ACTIVE = true;
 
-	var VERSION = '20261210-rotate';
+	var VERSION = '20261211-toolbar';
 	var RECOVERY_KEY = 'unity_editor_recovery_at';
 	var COUNT_KEY = 'unity_editor_recovery_count';
 	var MAX_ATTEMPTS = 2;
@@ -517,12 +517,51 @@
 		return true;
 	}
 
+	// An idle/unloaded document can come back with the notebookbar tabs hidden
+	// (permission briefly switched to view during the reconnect). Once the map
+	// is editable again, re-show the tabs instead of leaving the editor with a
+	// blank top bar.
+	function installToolbarGuard() {
+		if (window.__UNITY_TOOLBAR_GUARD) return;
+		window.__UNITY_TOOLBAR_GUARD = true;
+
+		function tabsVisible() {
+			var tabs = document.querySelector('.ui-tabs.notebookbar');
+			if (!tabs) return false;
+			return window.getComputedStyle(tabs).display !== 'none';
+		}
+
+		function ensureToolbar() {
+			try {
+				if (document.hidden) return;
+				var a = window.app;
+				if (!a || !a.map || !a.map._docLayer) return;
+				if (typeof a.map.isEditMode !== 'function' || !a.map.isEditMode()) return;
+				var nb = a.map.uiManager && a.map.uiManager.notebookbar;
+				if (!nb || typeof nb.showTabs !== 'function') return;
+				if (tabsVisible()) return;
+				nb.showTabs();
+				if (typeof nb.extend === 'function') nb.extend();
+			} catch (e) {}
+		}
+
+		document.addEventListener('visibilitychange', function () {
+			if (!document.hidden) window.setTimeout(ensureToolbar, 400);
+		});
+		window.addEventListener('pageshow', function () {
+			window.setTimeout(ensureToolbar, 400);
+		});
+		window.setInterval(ensureToolbar, 5000);
+		window.setTimeout(ensureToolbar, 1000);
+	}
+
 	var patches = 0;
 	var patchTimer = window.setInterval(function () {
 		patches++;
 		installLegacyPatch();
 		installLockModalHook();
 		installStraightenButton();
+		installToolbarGuard();
 		if (patches >= 300) window.clearInterval(patchTimer);
 	}, 100);
 	if (document.readyState === 'loading') {
@@ -530,11 +569,13 @@
 			installLegacyPatch();
 			installLockModalHook();
 			installStraightenButton();
+			installToolbarGuard();
 		});
 	} else {
 		installLegacyPatch();
 		installLockModalHook();
 		installStraightenButton();
+		installToolbarGuard();
 	}
 
 	installLockDialogObserver();
