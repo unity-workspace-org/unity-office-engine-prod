@@ -88,53 +88,18 @@ window.unityDirectSaveAs = function () {
         : 'document.docx';
     var dot = currentName.lastIndexOf('.');
     var dlFormat = dot > 0 ? currentName.slice(dot + 1).toLowerCase() : 'docx';
-    var fileId = (typeof window.getUnityFileId === 'function') ? window.getUnityFileId() : '';
 
     try { window.app.map.sendUnoCommand('.uno:Save'); } catch (e) {}
 
-    function downloadWithBrowser() {
-        try {
-            window.app.map.downloadAs(currentName, dlFormat);
-        } catch (e) {
-            window.alert('Could not start the download. Use File > Export As or Download instead.');
-        }
+    // Use the same-origin engine download path in every browser. Chrome's
+    // File System Access picker used to fetch /api/wopi/... on the editor host,
+    // which the editor auth gate redirected to the portal login and Chrome
+    // reported as "Failed to fetch".
+    try {
+        window.app.map.downloadAs(currentName, dlFormat);
+    } catch (e) {
+        window.alert('Could not start the download. Use File > Export As or Download instead.');
     }
-
-    // Chrome/Edge support a real native save dialog (Finder on macOS). Ask for
-    // the destination first, while the click still counts as user activation,
-    // then write the freshly saved document bytes to it.
-    if (window.showSaveFilePicker && fileId) {
-        window.showSaveFilePicker({ suggestedName: currentName })
-            .then(function (handle) {
-                return new Promise(function (resolve) { setTimeout(resolve, 1000); })
-                    .then(function () {
-                        return fetch('/api/wopi/files/' + encodeURIComponent(fileId) + '/contents', {
-                            credentials: 'same-origin',
-                            cache: 'no-store'
-                        });
-                    })
-                    .then(function (res) {
-                        if (!res.ok) throw new Error('Could not read the saved document (' + res.status + ')');
-                        return res.blob();
-                    })
-                    .then(function (blob) {
-                        return handle.createWritable().then(function (writable) {
-                            return writable.write(blob).then(function () { return writable.close(); });
-                        });
-                    })
-                    .catch(function (err) {
-                        if (err && err.name === 'AbortError') return;
-                        window.alert(err && err.message ? err.message : 'Save As failed');
-                    });
-            })
-            .catch(function (err) {
-                if (err && err.name === 'AbortError') return;
-                downloadWithBrowser();
-            });
-        return;
-    }
-
-    downloadWithBrowser();
 };
 </script>
 <style>
