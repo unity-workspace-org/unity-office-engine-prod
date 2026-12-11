@@ -2054,6 +2054,34 @@ function getUnityWebdavPath() {
 	return '';
 }
 
+// The direct editor lives on the engine origin, but Save As/draft status are
+// portal APIs on office.*. A relative fetch would hit the engine (and its auth
+// gate redirects to the portal login), which Chrome reports as "Failed to
+// fetch". Build the portal URL from the hand-off parameters instead.
+function unityPortalApiUrl(path) {
+	try {
+		var params = new URLSearchParams(window.location.search);
+		var portal = params.get('unity_portal_origin') || '';
+		if (!portal) {
+			var reopen = params.get('unity_reopen') || '';
+			if (reopen) portal = new URL(reopen, window.location.href).origin;
+		}
+		if (portal) {
+			var api = new URL(path, portal);
+			if (api.protocol === 'https:' || api.protocol === 'http:') return api.toString();
+		}
+	} catch (e) {}
+	return path;
+}
+
+function unitySaveAsFailureMessage(err) {
+	var message = err && err.message ? String(err.message) : '';
+	if (!message || /failed to fetch|networkerror|load failed/i.test(message)) {
+		return 'Save a Copy is unavailable from this editor tab. Open the document from DRIC Office and try again.';
+	}
+	return message;
+}
+
 // Direct editor mode is a top-level Collabora page, so there is no React
 // parent to host the Save As dialog. Ask for a name and use the same
 // /api/documents/save-as endpoint the legacy editor uses.
@@ -2110,10 +2138,10 @@ function unitySaveAsDrive(fileId, sourcePath, currentName, format, appName) {
 	// Give the WOPI bridge a moment to flush the current draft to UDrive
 	// before COPY reads the source document.
 	setTimeout(function () {
-		fetch('/api/documents/save-as', {
+		fetch(unityPortalApiUrl('/api/documents/save-as'), {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			credentials: 'same-origin',
+			credentials: 'include',
 			body: JSON.stringify({
 				sourceFileId: fileId,
 				sourcePath: sourcePath || getUnityWebdavPath(),
@@ -2128,13 +2156,13 @@ function unitySaveAsDrive(fileId, sourcePath, currentName, format, appName) {
 			});
 		}).then(function (data) {
 			if (!data || !data.newFileId) throw new Error('Save As did not return a new document');
-			var url = '/' + appName +
+			var url = unityPortalApiUrl('/' + appName +
 				'?id=' + encodeURIComponent(data.newFileId) +
 				'&title=' + encodeURIComponent(data.name || newName) +
-				'&storage=udrive';
+				'&storage=udrive');
 			window.location.href = url;
 		}).catch(function (err) {
-			window.alert(err && err.message ? err.message : 'Save As failed');
+			window.alert(unitySaveAsFailureMessage(err));
 		});
 	}, 900);
 }
@@ -2153,11 +2181,11 @@ function unityDirectSaveAs(format) {
 	// WOPI bridge. Resolve its real udrive_ id before deciding whether this is
 	// a local-only download.
 	if (fileId && fileId.indexOf('draft_') === 0) {
-		var statusUrl = '/api/documents/draft-status?file_id=' + encodeURIComponent(fileId) +
+		var statusUrl = unityPortalApiUrl('/api/documents/draft-status?file_id=' + encodeURIComponent(fileId) +
 			'&webdavPath=' + encodeURIComponent(getUnityWebdavPath()) +
-			'&title=' + encodeURIComponent(currentName);
+			'&title=' + encodeURIComponent(currentName));
 		fetch(statusUrl, {
-			credentials: 'same-origin',
+			credentials: 'include',
 			cache: 'no-store'
 		}).then(function (res) {
 			return res.json().catch(function () { return {}; });
