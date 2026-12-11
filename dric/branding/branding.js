@@ -111,8 +111,9 @@
 // rendershapeselection is skipped above, so the real drag SVG never arrives
 // and the handles section may still have no SVG when a drag starts.
 // ShapeHandleScalingSubSection.onMouseMove() dereferences it without a guard;
-// a missing SVG then throws and freezes the drag mid-gesture. Install the
-// placeholder before the original handler runs.
+// a missing SVG then throws and freezes the drag mid-gesture. Patch the class
+// prototype through a live handle instance (the class is not exposed on
+// app.definitions) and install the placeholder before the original handler.
 (function installShapeDragGuard() {
 	var attempts = 0;
 
@@ -123,14 +124,33 @@
 			parent.setSVG('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>');
 	}
 
+	function scalingProto() {
+		try {
+			var a = window.app;
+			var gs = a && a.definitions && a.definitions.graphicSelection;
+			var s = gs && gs.handlesSection;
+			var subs = s && s.sectionProperties && s.sectionProperties.subSections;
+			if (!subs) return null;
+			for (var i = 0; i < subs.length; i++) {
+				var kind = subs[i].sectionProperties &&
+					subs[i].sectionProperties.ownInfo &&
+					subs[i].sectionProperties.ownInfo.kind;
+				if (!kind || kind === 'ShapeRotationHandle' || isNaN(Number(kind)))
+					continue;
+				var proto = Object.getPrototypeOf(subs[i]);
+				if (proto && typeof proto.onMouseMove === 'function')
+					return proto;
+			}
+		} catch (e) {}
+		return null;
+	}
+
 	function install() {
-		var a = window.app;
-		var C = a && a.definitions && a.definitions.shapeHandleScalingSubSection;
-		if (!C || !C.prototype || typeof C.prototype.onMouseMove !== 'function') {
+		var proto = scalingProto();
+		if (!proto) {
 			if (++attempts < 240) setTimeout(install, 250);
 			return;
 		}
-		var proto = C.prototype;
 		if (proto.__unitySvgGuard) return;
 		proto.__unitySvgGuard = true;
 		var original = proto.onMouseMove;
@@ -142,12 +162,20 @@
 		};
 	}
 
-	if (document.readyState === 'loading')
-		document.addEventListener('DOMContentLoaded', install);
-	else
+	function start() {
 		install();
-})();
+		try {
+			var a = window.app;
+			if (a && a.map && typeof a.map.on === 'function')
+				a.map.on('graphicselection', function () { attempts = 0; install(); });
+		} catch (e) {}
+	}
 
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', start);
+	else
+		start();
+})();
 
 // --- PERSISTENT NATIVE SELECTION FRAME --------------------------------------
 // The native frame is a rotated quad (v1..v4), but it is only repainted when

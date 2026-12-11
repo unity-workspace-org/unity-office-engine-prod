@@ -407,7 +407,9 @@ class ShapeHandleScalingSubSection extends ShapeHandleSubSection {
 		if (this.containerObject.isDraggingSomething()) {
 			this.stopPropagating();
 			e.stopPropagation();
-			this.sectionProperties.parentHandlerSection.sectionProperties.svg.style.opacity = 0.5;
+			const parentSVG = this.sectionProperties.parentHandlerSection.sectionProperties.svg;
+			if (parentSVG)
+				parentSVG.style.opacity = 0.5;
 			this.moveHandlesOnDrag(point, e);
 
 			// Here we are checking a point, so the size 0. dragDistance is also 0 because we already set the new position (moveHandlesOnDrag).
