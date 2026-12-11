@@ -68,6 +68,127 @@
 		install();
 })();
 
+// --- VIDEO INSERT COMPATIBILITY --------------------------------------------
+// The engine's multimedia import rewrites some videos (notably HEVC) into a
+// file the browser cannot decode, which then appears as a black 0:00 player.
+// Probe the selected file with an HTML5 media element. If this browser cannot
+// play it, convert it to MP4/H.264 through the media transcoder before the
+// editor sends it to the document.
+(function installVideoInsertNormalizer() {
+	var attempts = 0;
+
+	function snack(message) {
+		try {
+			var map = window.app && window.app.map;
+			if (map && map.uiManager && map.uiManager.showSnackbar)
+				map.uiManager.showSnackbar(message);
+		} catch (e) {}
+	}
+
+	function canPlay(file) {
+		return new Promise(function (resolve) {
+			var url = URL.createObjectURL(file);
+			var video = document.createElement('video');
+			var settled = false;
+			var timer = null;
+
+			function finish(ok) {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				video.removeAttribute('src');
+				try { video.load(); } catch (e) {}
+				URL.revokeObjectURL(url);
+				resolve(ok);
+			}
+
+			video.preload = 'metadata';
+			video.muted = true;
+			video.onloadedmetadata = function () { finish(true); };
+			video.onerror = function () { finish(false); };
+			timer = setTimeout(function () { finish(false); }, 6000);
+			video.src = url;
+		});
+	}
+
+	function transcode(file) {
+		return fetch('/cool/transcode', {
+			method: 'POST',
+			headers: { 'Content-Type': file.type || 'application/octet-stream' },
+			body: file
+		}).then(function (response) {
+			if (!response.ok) {
+				return response.text().then(function (text) {
+					throw new Error(text || ('HTTP ' + response.status));
+				});
+			}
+			return response.blob();
+		});
+	}
+
+	function makeFile(blob, original) {
+		var base = String(original.name || 'video').replace(/\.[^.]+$/, '');
+		return new File([blob], base + '.mp4', { type: 'video/mp4' });
+	}
+
+	function dispatch(input, file) {
+		var data = new DataTransfer();
+		data.items.add(file);
+		input.files = data.files;
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+	}
+
+	async function onChange(event) {
+		var input = event.currentTarget;
+		var file = input.files && input.files[0];
+		if (!file || file.__unitySkipVideoProbe) return;
+
+		var type = String(file.type || '');
+		var name = String(file.name || '');
+		if (type.indexOf('video/') !== 0 &&
+			!/\.(mp4|m4v|mov|avi|mkv|webm|wmv|flv|mpe?g|ts|m2ts|3gp)$/i.test(name))
+			return;
+
+		event.stopImmediatePropagation();
+		event.preventDefault();
+		file.__unitySkipVideoProbe = true;
+
+		snack('Checking video format…');
+		if (await canPlay(file)) {
+			dispatch(input, file);
+			return;
+		}
+
+		snack('Preparing video… this can take a moment.');
+		try {
+			var blob = await transcode(file);
+			var converted = makeFile(blob, file);
+			converted.__unitySkipVideoProbe = true;
+			snack('Video ready. Inserting…');
+			dispatch(input, converted);
+		} catch (error) {
+			snack('This video could not be prepared: ' +
+				(error && error.message ? error.message : 'unsupported format'));
+		}
+	}
+
+	function install() {
+		var input = document.getElementById('insertmultimedia');
+		if (!input) {
+			if (++attempts < 120) setTimeout(install, 500);
+			return;
+		}
+		if (input.__unityVideoNormalizer) return;
+		input.__unityVideoNormalizer = true;
+		input.addEventListener('change', onChange, true);
+	}
+
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
 // --- SHAPE HANDLES SVG PLACEHOLDER -----------------------------------------
 // The frame budget skips renderselection, but the handles section still
 // adjusts sectionProperties.svg on every drag. Give it a tiny placeholder so
