@@ -2050,6 +2050,28 @@ function getUnityWebdavPath() {
 // Direct editor mode is a top-level Collabora page, so there is no React
 // parent to host the Save As dialog. Ask for a name and use the same
 // /api/documents/save-as endpoint the legacy editor uses.
+// "Export As" formats are converted files; they must go through the editor's
+// downloadAs path. They are not Save As copies in UDrive.
+function unityExportExtension(format) {
+	var value = String(format || '').replace(/^\./, '').toLowerCase();
+	if (value === 'markdown') value = 'md';
+	if (value === 'pdf' || value === 'epub' || value === 'md') return value;
+	return '';
+}
+
+function unityDownloadExport(format) {
+	var ext = unityExportExtension(format);
+	if (!ext) return false;
+	var map = window.app && window.app.map;
+	if (!map || typeof map.downloadAs !== 'function') return false;
+	var wopi = map['wopi'];
+	var fileName = (wopi && wopi.BaseFileName) || getUnityCurrentDocName();
+	var dot = String(fileName || '').lastIndexOf('.');
+	var base = dot > 0 ? fileName.slice(0, dot) : (fileName || 'document');
+	map.downloadAs(base + '.' + ext, ext);
+	return true;
+}
+
 function unityDownloadLocalCopy(currentName) {
 	var download = window.confirm(
 		'This document is still a local draft and is not in Drive yet.\n\n' +
@@ -2156,6 +2178,7 @@ function unityDirectSaveAs(format) {
 var unitySaveAsPending = false;
 
 function triggerUnitySaveAs(format) {
+	if (unityDownloadExport(format)) return;
 	if (unitySaveAsPending) return;
 	unitySaveAsPending = true;
 	setTimeout(function () { unitySaveAsPending = false; }, 2000);
@@ -2210,11 +2233,76 @@ document.addEventListener('keydown', function(e) {
 	}
 }, true);
 
+// Chrome can save an empty file when the converted export is fetched through
+// the hidden download iframe. Fetch the same-origin download URL into a Blob
+// and use a real anchor; fall back to the stock iframe if the fetch fails.
+function installUnityDownloadHook() {
+	if (window.__UNITY_DOWNLOAD_HOOK) return true;
+	var map = window.app && window.app.map;
+	var layer = map && map._docLayer;
+	if (!layer || typeof layer._onDownloadAsMsg !== 'function') {
+		if (!window.__UNITY_DOWNLOAD_HOOK_TIMER) {
+			window.__UNITY_DOWNLOAD_HOOK_TIMER = setInterval(function () {
+				if (installUnityDownloadHook()) {
+					clearInterval(window.__UNITY_DOWNLOAD_HOOK_TIMER);
+					window.__UNITY_DOWNLOAD_HOOK_TIMER = null;
+				}
+			}, 250);
+		}
+		return false;
+	}
+	window.__UNITY_DOWNLOAD_HOOK = true;
+	var original = layer._onDownloadAsMsg;
+	layer._onDownloadAsMsg = function (textMsg) {
+		var command;
+		try {
+			command = window.app.socket.parseServerCmd(textMsg);
+		} catch (e) {
+			return original.call(this, textMsg);
+		}
+		if (!command || command.id !== 'export' || typeof fetch !== 'function') {
+			return original.call(this, textMsg);
+		}
+		var layerRef = this;
+		var mapRef = this._map || map;
+		var url = window.makeHttpUrlWopiSrc(
+			'/' + mapRef.options.urlPrefix + '/',
+			mapRef.options.doc,
+			'/download/' + command.downloadid
+		);
+		mapRef.hideBusy();
+		fetch(url, { credentials: 'include' })
+			.then(function (res) {
+				if (!res.ok) throw new Error('export HTTP ' + res.status);
+				return res.blob();
+			})
+			.then(function (blob) {
+				if (!blob || !blob.size) throw new Error('empty export');
+				var fileName = command.filename || 'export';
+				try { fileName = decodeURIComponent(fileName); } catch (e) {}
+				var anchor = document.createElement('a');
+				var objectUrl = URL.createObjectURL(blob);
+				anchor.href = objectUrl;
+				anchor.download = fileName;
+				anchor.rel = 'noopener';
+				document.body.appendChild(anchor);
+				anchor.click();
+				anchor.remove();
+				setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 60000);
+			})
+			.catch(function () {
+				original.call(layerRef, textMsg);
+			});
+	};
+	return true;
+}
+
 function hookNativeIntegration() {
 	if (!window.app || !window.app.map) return;
 
 	// Hook openSaveAs
 	window.app.map.openSaveAs = function(format) {
+		if (unityDownloadExport(format)) return;
 		if (unityIsDirect) {
 			triggerUnitySaveAs(format);
 			return;
@@ -2269,6 +2357,8 @@ function hookNativeIntegration() {
 			}
 		});
 	}
+
+	installUnityDownloadHook();
 }
 
 // Intercept postMessage events from parent or internal widgets
@@ -2278,7 +2368,10 @@ window.addEventListener('message', function(e) {
 		try { data = JSON.parse(data); } catch(err) { return; }
 	}
 	if (data && (data.MessageId === 'Action_SaveAs' || data.MessageId === 'UI_SaveAs')) {
-		triggerUnitySaveAs();
+		var requestedFormat = data.format ||
+			(data.Values && (data.Values.format || data.Values.Format)) ||
+			(data.args && data.args.format) || '';
+		triggerUnitySaveAs(requestedFormat);
 	}
 });
 
