@@ -83,51 +83,6 @@
 		} catch (e) {}
 	}
 
-	function canPlay(file) {
-		return new Promise(function (resolve) {
-			var url = URL.createObjectURL(file);
-			var video = document.createElement('video');
-			var settled = false;
-			var timer = null;
-
-			function finish(ok) {
-				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				try { video.pause(); } catch (e) {}
-				video.removeAttribute('src');
-				try { video.load(); } catch (e) {}
-				URL.revokeObjectURL(url);
-				resolve(ok);
-			}
-
-			video.preload = 'auto';
-			video.muted = true;
-			video.playsInline = true;
-			video.onloadedmetadata = function () {
-				// Metadata can parse even when the decoder is missing (HEVC).
-				// Start playback and require a real frame before declaring the
-				// file playable.
-				var playing = video.play();
-				if (playing && typeof playing.catch === 'function')
-					playing.catch(function () { finish(false); });
-			};
-			video.onplaying = function () {
-				if (typeof video.requestVideoFrameCallback === 'function') {
-					video.requestVideoFrameCallback(function () { finish(true); });
-				} else {
-					finish(true);
-				}
-			};
-			video.ontimeupdate = function () {
-				if (video.currentTime > 0) finish(true);
-			};
-			video.onerror = function () { finish(false); };
-			timer = setTimeout(function () { finish(false); }, 6000);
-			video.src = url;
-		});
-	}
-
 	function transcode(file) {
 		return fetch('/cool/transcode', {
 			method: 'POST',
@@ -139,13 +94,19 @@
 					throw new Error(text || ('HTTP ' + response.status));
 				});
 			}
-			return response.blob();
+			var contentType = response.headers.get('content-type') || 'video/mp4';
+			return response.blob().then(function (blob) {
+				return { blob: blob, contentType: contentType.split(';')[0] };
+			});
 		});
 	}
 
-	function makeFile(blob, original) {
+	function makeFile(result, original) {
 		var base = String(original.name || 'video').replace(/\.[^.]+$/, '');
-		return new File([blob], base + '.mp4', { type: 'video/mp4' });
+		var type = result.contentType || 'video/mp4';
+		var ext = type.indexOf('webm') !== -1 ? '.webm' :
+			type.indexOf('quicktime') !== -1 ? '.mov' : '.mp4';
+		return new File([result.blob], base + ext, { type: type });
 	}
 
 	function isVideo(file) {
@@ -162,24 +123,17 @@
 				return;
 			}
 			file.__unitySkipVideoProbe = true;
-			snack('Checking video format…');
-			canPlay(file).then(function (playable) {
-				if (playable) {
-					resolve(file);
-					return;
-				}
-				snack('Preparing video… this can take a moment.');
-				transcode(file).then(function (blob) {
-					var converted = makeFile(blob, file);
-					converted.__unitySkipVideoProbe = true;
-					snack('Video ready. Inserting…');
-					resolve(converted);
-				}).catch(function (error) {
-					snack('This video could not be prepared: ' +
-						(error && error.message ? error.message : 'unsupported format'));
-					resolve(null);
-				});
-			}).catch(function () { resolve(null); });
+			snack('Preparing video… this can take a moment.');
+			transcode(file).then(function (result) {
+				var converted = makeFile(result, file);
+				converted.__unitySkipVideoProbe = true;
+				snack('Video ready. Inserting…');
+				resolve(converted);
+			}).catch(function (error) {
+				snack('This video could not be prepared: ' +
+					(error && error.message ? error.message : 'unsupported format'));
+				resolve(null);
+			});
 		});
 	}
 
