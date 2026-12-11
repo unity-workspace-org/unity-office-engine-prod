@@ -204,12 +204,19 @@
 		return true;
 	}
 
+	function setVisible(on) {
+		if (!canvas) return;
+		var value = on ? '' : 'none';
+		if (canvas.style.display !== value) canvas.style.display = value;
+	}
+
 	function clear() {
 		if (!context || !canvas) return;
 		context.save();
 		context.setTransform(1, 0, 0, 1, 0, 0);
 		context.clearRect(0, 0, canvas.width, canvas.height);
 		context.restore();
+		setVisible(false);
 		lastClear = true;
 		lastKey = '';
 	}
@@ -309,6 +316,13 @@
 			return;
 		}
 
+		// The picture manipulator owns the selection chrome while an image is
+		// selected (it draws its own Google-Docs-style frame and handles).
+		if (window.__UNITY_IMAGE_MANIPULATOR_ACTIVE) {
+			if (!lastClear) clear();
+			return;
+		}
+
 		var target = '';
 		try {
 			target = (window.app.sectionContainer && window.app.sectionContainer.targetSection) || '';
@@ -345,6 +359,7 @@
 		if (key === lastKey && !lastClear) return;
 		lastKey = key;
 		lastClear = false;
+		setVisible(true);
 		context.clearRect(0, 0, canvas.width, canvas.height);
 		context.beginPath();
 		context.moveTo(corners[0][0], corners[0][1]);

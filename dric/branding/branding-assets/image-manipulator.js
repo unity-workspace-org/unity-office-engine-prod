@@ -822,21 +822,15 @@
 		if (!state.drag) {
 			var s = section();
 			var g = geometry();
+			// Tell the shared selection-frame overlay whether this picture
+			// manipulator owns the chrome. It must hide only while an image is
+			// selected; hiding it globally also removed the frame around text
+			// boxes and shapes.
+			window.__UNITY_IMAGE_MANIPULATOR_ACTIVE = !!g;
 			if (!g) {
 				if (state.root) state.root.setAttribute('hidden', '');
 				if (state.rotate) state.rotate.setAttribute('hidden', '');
 				if (s) restoreNative(s);
-				// Do not re-show the old branding.js frame when the picture is
-				// deselected: its canvas still holds the last frame and would
-				// appear as a second, stale outline around the image.
-				var old = document.getElementById('unity-selection-frame');
-				if (old) {
-					old.style.display = 'none';
-					try {
-						var oldCtx = old.getContext && old.getContext('2d');
-						if (oldCtx) oldCtx.clearRect(0, 0, old.width, old.height);
-					} catch (e) {}
-				}
 				hideSvg(null);
 				clearCanvases();
 				return;
