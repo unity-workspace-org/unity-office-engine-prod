@@ -4133,9 +4133,19 @@ window.addEventListener('message', function(e) {
 	var lastHostRenameAt = 0;
 	var initialTitleSeeded = false;
 	var TITLE_EXTENSION_RE = /\.(?:docx?|docm|dotx?|xlsx?|xlsm|xltx?|pptx?|pptm|potx?|odt|ods|odp|odg|pdf|txt|rtf|csv)$/i;
+	var RENAME_EXTENSION_RE = /\.(?:docx?|docm|dotx?|xls[xbm]?|xltx?|pptx?|pptm|ppsx?|potx?|odt|ott|ods|ots|odp|otp|odg|otg|pdf|txt|rtf|csv|md|markdown|epub|html?)$/i;
 
 	function displayTitleName(value) {
 		return String(value || '').replace(TITLE_EXTENSION_RE, '');
+	}
+
+	function splitDocumentName(value) {
+		var name = String(value || '');
+		var dot = name.lastIndexOf('.');
+		if (dot > 0 && dot < name.length - 1) {
+			return { base: name.slice(0, dot), ext: name.slice(dot) };
+		}
+		return { base: name, ext: '' };
 	}
 
 	function decodeIdPath(fileId) {
@@ -4382,7 +4392,9 @@ window.addEventListener('message', function(e) {
 	function onRenameInput() {
 		if (!renameInput) return;
 		var value = String(renameInput.value || '').trim();
-		previewTitle = value || preferredTitle;
+		// The input holds only the base name. Do not let a typed extension
+		// replace the tab title with an empty/suffix-only string.
+		previewTitle = displayTitleName(value).trim() ? value : preferredTitle;
 		applyPreferredTitle();
 		setTitleSurfaces(previewTitle);
 	}
@@ -4396,6 +4408,7 @@ window.addEventListener('message', function(e) {
 		renameSubmitted = false;
 		renameTarget = '';
 		if (!submitted || !target || !String(target).trim() ||
+			!displayTitleName(target).trim() ||
 			displayTitleName(target) === displayTitleName(renameBaseline)) {
 			previewTitle = '';
 			applyPreferredTitle();
@@ -4417,9 +4430,32 @@ window.addEventListener('message', function(e) {
 		if (!input || input._unityRenameLive) return;
 		input._unityRenameLive = true;
 		stopRenameWatch();
+
+		// The core dialog is seeded with the full filename. Split it so only
+		// the base name is editable and the document format cannot be changed
+		// by typing a different extension into the Rename box.
+		var map = window.app && window.app.map;
+		try { installRenameConfirmGuard(map && map.uiManager && map.uiManager.documentNameInput); } catch (e) {}
+		var currentName = '';
+		try {
+			currentName = map && map.wopi && map.wopi.BaseFileName ? map.wopi.BaseFileName : '';
+		} catch (e) {}
+		if (!currentName) currentName = preferredTitle || '';
+		var parts = splitDocumentName(currentName);
+		var baseName = parts.base || currentName;
+		input.value = baseName;
+		try { input.setSelectionRange(0, baseName.length); } catch (e) {}
+		var message = dialog.querySelector('#info-modal-label1');
+		if (message) {
+			message.textContent = parts.ext
+				? 'Enter new name — file type stays ' + parts.ext
+				: 'Enter new name';
+		}
+		if (parts.ext) input.setAttribute('placeholder', 'File name without extension');
+
 		renameDialog = dialog;
 		renameInput = input;
-		renameBaseline = preferredTitle;
+		renameBaseline = currentName;
 		renameSubmitted = false;
 		renameTarget = '';
 		previewTitle = '';
@@ -4444,6 +4480,28 @@ window.addEventListener('message', function(e) {
 			if (!renameInput && attempts++ < 20) setTimeout(tryAttach, 50);
 		}
 		tryAttach();
+	}
+
+	function installRenameConfirmGuard(docNameInput) {
+		if (!docNameInput || docNameInput._unityRenameConfirmGuarded ||
+			typeof docNameInput.documentNameConfirm !== 'function') return;
+		docNameInput._unityRenameConfirmGuarded = true;
+		var originalConfirm = docNameInput.documentNameConfirm;
+		docNameInput.documentNameConfirm = function (value) {
+			var map = this.map || (window.app && window.app.map);
+			var currentName = '';
+			try {
+				currentName = map && map.wopi && map.wopi.BaseFileName ? map.wopi.BaseFileName : '';
+			} catch (e) {}
+			var parts = splitDocumentName(currentName);
+			var next = String(value == null ? '' : value).trim();
+			if (parts.ext) {
+				next = next.replace(RENAME_EXTENSION_RE, '').replace(/\.+$/, '').trim();
+				if (!next) return originalConfirm.call(this, '');
+				next += parts.ext;
+			}
+			return originalConfirm.call(this, next);
+		};
 	}
 
 	function installCoreTitleEvents() {
@@ -4475,6 +4533,7 @@ window.addEventListener('message', function(e) {
 			}
 		}
 		var ui = map.uiManager;
+		if (ui && ui.documentNameInput) installRenameConfirmGuard(ui.documentNameInput);
 		if (ui && !ui._unityRenameModalHooked && typeof ui.showInputModal === 'function') {
 			ui._unityRenameModalHooked = true;
 			var originalShowInputModal = ui.showInputModal;
