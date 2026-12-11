@@ -241,17 +241,29 @@ window.L.Map.include({
 		const fetchThumbnail = options && options.fetchThumbnail !== undefined ? options.fetchThumbnail : true;
 		const isSlideshow = options && options.slideshow !== undefined ? options.slideshow : false;
 
-		this._docPreviews[id] = {id: id, index: part, maxWidth: maxWidth, maxHeight: maxHeight, autoUpdate: autoUpdate, invalid: false};
-
 		let docLayer = this._docLayer;
 
 		if (docLayer._docType === 'text') return;
 
+		// Callers may pass either a 0-based slide index or a document part id
+		// (Impress part ids can be gapped: 46, 217, ...). Store the index:
+		// invalidation later feeds _docPreviews[id].index back into this
+		// function, and getPartFromIndex() must receive an index.
+		let previewIndex = part;
+		const partList = window.app && window.app.impress && window.app.impress.partList;
+		if (partList && partList.length &&
+			!(part >= 0 && part < partList.length)) {
+			const resolvedIndex = docLayer.getIndexFromPart(part);
+			if (resolvedIndex >= 0) previewIndex = resolvedIndex;
+		}
+
+		this._docPreviews[id] = {id: id, index: previewIndex, maxWidth: maxWidth, maxHeight: maxHeight, autoUpdate: autoUpdate, invalid: false};
+
 		// Use part specific dimensions if available, otherwise fall back to document size
 		let tileWidth, tileHeight;
 		if (docLayer._partDimensions.length === docLayer._parts) {
-			tileWidth = docLayer.getPartWidth(part);
-			tileHeight = docLayer.getPartHeight(part);
+			tileWidth = docLayer.getPartWidth(previewIndex);
+			tileHeight = docLayer.getPartHeight(previewIndex);
 		} else {
 			tileWidth = docLayer._partWidthTwips ? docLayer._partWidthTwips: app.activeDocument.fileSize.x;
 			tileHeight = docLayer._partHeightTwips ? docLayer._partHeightTwips: app.activeDocument.fileSize.y;
@@ -268,15 +280,15 @@ window.L.Map.include({
 			// For Impress/Draw, route thumbnails through the vector renderer.
 			// The slideshow path is using the server rendered bitmaps.
 			if (!isSlideshow && RenderManager.isVectorRendering()) {
-				RenderManager.requestThumbnail(id, part, maxWidth, maxHeight);
+				RenderManager.requestThumbnail(id, previewIndex, maxWidth, maxHeight);
 			} else {
 				var mode = app.activeDocument.activeModes[0];
 				// The request names the part by its part number, so it
 				// follows the page wherever it sits by the time it is
 				// rendered. An index no part holds names nothing to render.
-				const partNumber = docLayer.getPartFromIndex(part);
+				const partNumber = docLayer.getPartFromIndex(previewIndex);
 				if (partNumber < 0) return {width: maxWidth, height: maxHeight};
-				this._addPreviewToQueue(part, id, 'tile ' +
+				this._addPreviewToQueue(previewIndex, id, 'tile ' +
 								'nviewid=0' + ' ' +
 								'part=' + String(partNumber) + ' ' +
 								'mode=' + String(mode) + ' ' +

@@ -973,10 +973,21 @@ function unityInstallSlidePreviewFix(map) {
 	if (!map._unityOrigGetPreview && typeof map.getPreview === 'function') {
 		map._unityOrigGetPreview = map.getPreview;
 		map.getPreview = function (id, part, width, height, options) {
+			// Parts.getPreview() stores this value as the preview's slide
+			// index and later calls getPartFromIndex() with it. Always pass an
+			// index: real part ids from older callers are converted here.
+			var index = part;
+			var list = unityPartList(this);
+			if (list && list.length && !(part >= 0 && part < list.length)) {
+				var resolved = this._docLayer && this._docLayer.getIndexFromPart
+					? this._docLayer.getIndexFromPart(part)
+					: -1;
+				if (resolved >= 0) index = resolved;
+			}
 			return map._unityOrigGetPreview.call(
 				this,
 				id,
-				unityResolvePart(this, part),
+				index,
 				width,
 				height,
 				options
