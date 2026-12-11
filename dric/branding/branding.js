@@ -129,54 +129,61 @@
 		return new File([blob], base + '.mp4', { type: 'video/mp4' });
 	}
 
-	function dispatch(input, file) {
-		var data = new DataTransfer();
-		data.items.add(file);
-		input.files = data.files;
-		input.dispatchEvent(new Event('change', { bubbles: true }));
+	function isVideo(file) {
+		var type = String(file && file.type || '');
+		var name = String(file && file.name || '');
+		return type.indexOf('video/') === 0 ||
+			/\.(mp4|m4v|mov|avi|mkv|webm|wmv|flv|mpe?g|ts|m2ts|3gp)$/i.test(name);
 	}
 
-	async function onChange(event) {
-		var input = event.target;
-		if (!input || input.id !== 'insertmultimedia') return;
-		var file = input.files && input.files[0];
-		if (!file || file.__unitySkipVideoProbe) return;
-
-		var type = String(file.type || '');
-		var name = String(file.name || '');
-		if (type.indexOf('video/') !== 0 &&
-			!/\.(mp4|m4v|mov|avi|mkv|webm|wmv|flv|mpe?g|ts|m2ts|3gp)$/i.test(name))
-			return;
-
-		event.stopImmediatePropagation();
-		event.preventDefault();
-		file.__unitySkipVideoProbe = true;
-
-		snack('Checking video format…');
-		if (await canPlay(file)) {
-			dispatch(input, file);
-			return;
-		}
-
-		snack('Preparing video… this can take a moment.');
-		try {
-			var blob = await transcode(file);
-			var converted = makeFile(blob, file);
-			converted.__unitySkipVideoProbe = true;
-			snack('Video ready. Inserting…');
-			dispatch(input, converted);
-		} catch (error) {
-			snack('This video could not be prepared: ' +
-				(error && error.message ? error.message : 'unsupported format'));
-		}
+	function normalize(file) {
+		return new Promise(function (resolve) {
+			if (!file || file.__unitySkipVideoProbe || !isVideo(file)) {
+				resolve(file);
+				return;
+			}
+			file.__unitySkipVideoProbe = true;
+			snack('Checking video format…');
+			canPlay(file).then(function (playable) {
+				if (playable) {
+					resolve(file);
+					return;
+				}
+				snack('Preparing video… this can take a moment.');
+				transcode(file).then(function (blob) {
+					var converted = makeFile(blob, file);
+					converted.__unitySkipVideoProbe = true;
+					snack('Video ready. Inserting…');
+					resolve(converted);
+				}).catch(function (error) {
+					snack('This video could not be prepared: ' +
+						(error && error.message ? error.message : 'unsupported format'));
+					resolve(null);
+				});
+			}).catch(function () { resolve(null); });
+		});
 	}
 
 	function install() {
-		// Document capture runs before the editor's own change listener on
-		// #insertmultimedia, even when that listener was registered first.
-		if (document.__unityVideoChangeCapture) return;
-		document.__unityVideoChangeCapture = true;
-		document.addEventListener('change', onChange, true);
+		// Patch the map handler, not the file input: this runs for every
+		// insertmultimedia path (file picker, drag/drop, automation) and before
+		// the engine reads the file.
+		var map = window.app && window.app.map;
+		var handler = map && map.fileInserter;
+		if (!handler || typeof handler._onInsertMultimedia !== 'function') {
+			setTimeout(install, 500);
+			return;
+		}
+		if (handler.__unityVideoNormalizer) return;
+		handler.__unityVideoNormalizer = true;
+		var original = handler._onInsertMultimedia;
+		handler._onInsertMultimedia = function (event) {
+			var file = event && event.file;
+			normalize(file).then(function (normalized) {
+				if (!normalized) return;
+				original.call(handler, { file: normalized });
+			}).catch(function () {});
+		};
 	}
 
 	if (document.readyState === 'loading')
