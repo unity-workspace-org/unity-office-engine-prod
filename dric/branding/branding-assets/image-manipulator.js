@@ -46,7 +46,6 @@
 		seedKey: '',
 		tileRefreshTimer: null,
 		lastKey: '',
-		aspectMemory: {},
 		hiddenSubs: []
 	};
 
@@ -70,33 +69,6 @@
 		if (typeof map.isEditMode === 'function' && !map.isEditMode()) return false;
 		if (app() && typeof app().isReadOnly === 'function' && app().isReadOnly()) return false;
 		return true;
-	}
-	function docHash() {
-		// The URL carries a short-lived access token; key the aspect cache by
-		// the stable WOPI file id instead so it survives reloads and sessions.
-		var text = String(window.location.search || '');
-		try {
-			var wopi = new URL(window.location.href).searchParams.get('WOPISrc') || '';
-			if (wopi) text = wopi.split('?')[0];
-		} catch (e) {}
-		var hash = 0;
-		for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-		return (hash >>> 0).toString(36);
-	}
-	function aspectKey(id) { return 'unity-img-aspect:' + docHash() + ':' + id; }
-	function readAspect(id) {
-		if (!id) return 0;
-		if (Object.prototype.hasOwnProperty.call(state.aspectMemory, id)) return state.aspectMemory[id];
-		try {
-			var value = Number(window.localStorage.getItem(aspectKey(id))) || 0;
-			state.aspectMemory[id] = value;
-			return value;
-		} catch (e) { return 0; }
-	}
-	function writeAspect(id, ratio) {
-		if (!id || !(ratio > 0)) return;
-		state.aspectMemory[id] = ratio;
-		try { window.localStorage.setItem(aspectKey(id), String(ratio)); } catch (e) {}
 	}
 	function rot(x, y, rad) {
 		var c = Math.cos(rad), s = Math.sin(rad);
@@ -249,30 +221,13 @@
 		// Core angles are counter-clockwise; the canvas Y axis points down, so
 		// the on-screen rotation is the negative of the core angle.
 		var rad = -angle * Math.PI / 180;
-		var c = Math.abs(Math.cos(rad));
-		var sn = Math.abs(Math.sin(rad));
-		var denom = c * c - sn * sn;
-		var id = gs.extraInfo && gs.extraInfo.id;
-		var aspect = readAspect(id);
-		var width = 0;
-		var height = 0;
-		if (aspect > 0) {
-			var hFromW = W / (aspect * c + sn);
-			var hFromH = H / (aspect * sn + c);
-			height = (hFromW + hFromH) / 2;
-			width = aspect * height;
-		} else if (Math.abs(denom) > 0.02) {
-			var dw = (W * c - H * sn) / denom;
-			var dh = (H * c - W * sn) / denom;
-			if (dw > 0 && dh > 0) {
-				width = dw;
-				height = dh;
-				writeAspect(id, dw / dh);
-			}
-		}
-		// Without a cached aspect, an angle near 45 degrees makes the unrotated
-		// size unknowable from the bounding box. Leave the native handles in
-		// place rather than drawing a frame that does not hug the image.
+		// The unrotated picture size is already in the handles section. Use it
+		// directly instead of remembering a cached aspect ratio: a side-handle
+		// resize changes the aspect, and the cached ratio would then force the
+		// frame back to the old size after every edit.
+		var sr = s.sectionProperties && s.sectionProperties.shapeRectangleProperties;
+		var width = sr && Number(sr.width) > 0 ? Number(sr.width) / dpi : 0;
+		var height = sr && Number(sr.height) > 0 ? Number(sr.height) / dpi : 0;
 		if (!(width > 0) || !(height > 0)) return null;
 		var center = { x: (b.v1X + b.v2X) / 2, y: (b.v1Y + b.v3Y) / 2 };
 		return makeGeometry(s, gs, center, width, height, angle, rad, b);
