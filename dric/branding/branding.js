@@ -94,15 +94,34 @@
 				if (settled) return;
 				settled = true;
 				clearTimeout(timer);
+				try { video.pause(); } catch (e) {}
 				video.removeAttribute('src');
 				try { video.load(); } catch (e) {}
 				URL.revokeObjectURL(url);
 				resolve(ok);
 			}
 
-			video.preload = 'metadata';
+			video.preload = 'auto';
 			video.muted = true;
-			video.onloadedmetadata = function () { finish(true); };
+			video.playsInline = true;
+			video.onloadedmetadata = function () {
+				// Metadata can parse even when the decoder is missing (HEVC).
+				// Start playback and require a real frame before declaring the
+				// file playable.
+				var playing = video.play();
+				if (playing && typeof playing.catch === 'function')
+					playing.catch(function () { finish(false); });
+			};
+			video.onplaying = function () {
+				if (typeof video.requestVideoFrameCallback === 'function') {
+					video.requestVideoFrameCallback(function () { finish(true); });
+				} else {
+					finish(true);
+				}
+			};
+			video.ontimeupdate = function () {
+				if (video.currentTime > 0) finish(true);
+			};
 			video.onerror = function () { finish(false); };
 			timer = setTimeout(function () { finish(false); }, 6000);
 			video.src = url;
