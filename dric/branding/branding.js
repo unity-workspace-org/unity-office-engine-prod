@@ -165,24 +165,26 @@
 	}
 
 	function install() {
-		// Patch the map handler, not the file input: this runs for every
-		// insertmultimedia path (file picker, drag/drop, automation) and before
-		// the engine reads the file.
+		// Intercept the map event itself: the file inserter registers its
+		// listener with Leaflet at startup, so replacing the handler method
+		// afterwards does not affect the already-bound callback.
 		var map = window.app && window.app.map;
-		var handler = map && map.fileInserter;
-		if (!handler || typeof handler._onInsertMultimedia !== 'function') {
+		if (!map || typeof map.fire !== 'function') {
 			setTimeout(install, 500);
 			return;
 		}
-		if (handler.__unityVideoNormalizer) return;
-		handler.__unityVideoNormalizer = true;
-		var original = handler._onInsertMultimedia;
-		handler._onInsertMultimedia = function (event) {
-			var file = event && event.file;
-			normalize(file).then(function (normalized) {
-				if (!normalized) return;
-				original.call(handler, { file: normalized });
-			}).catch(function () {});
+		if (map.__unityVideoFire) return;
+		map.__unityVideoFire = true;
+		var fire = map.fire;
+		map.fire = function (type, data) {
+			if (type === 'insertmultimedia' && data && data.file &&
+				!data.file.__unitySkipVideoProbe) {
+				normalize(data.file).then(function (normalized) {
+					if (normalized) fire.call(map, type, { file: normalized });
+				}).catch(function () {});
+				return this;
+			}
+			return fire.apply(this, arguments);
 		};
 	}
 
