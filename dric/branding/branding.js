@@ -1959,7 +1959,13 @@ document.onkeyup = function(e) {
 };
 
 // --- 3. UNITY OFFICE SAVE AS (Delegates to Next.js Tailwind Modal via UI_SaveAs) ---
+// The rename controller keeps these in sync with the editor and WOPI registry
+// after a native rename. Falling back to the URL keeps older shells working.
+var unityCurrentDocName = '';
+var unityCurrentWebdavPath = '';
+
 function getUnityCurrentDocName() {
+	if (unityCurrentDocName) return unityCurrentDocName;
 	var params = new URLSearchParams(window.location.search);
 	var title = params.get('title');
 	if (title) return title;
@@ -2014,6 +2020,7 @@ function getUnityEditorApp() {
 // in the access_token extra parameters; when it is the opaque id, rebuild the
 // path from the title (spaces/<space>$<folder>/<title>).
 function getUnityWebdavPath() {
+	if (unityCurrentWebdavPath) return unityCurrentWebdavPath;
 	try {
 		var params = new URLSearchParams(window.location.search);
 		var accessToken = params.get('access_token') || '';
@@ -4116,6 +4123,15 @@ window.addEventListener('message', function(e) {
 	var MAX_EVENT_AGE_MS = 24 * 60 * 60 * 1000;
 	var lastTs = 0;
 	var preferredTitle = '';
+	var previewTitle = '';
+	var renameBaseline = '';
+	var renameTarget = '';
+	var renameSubmitted = false;
+	var renameDialog = null;
+	var renameInput = null;
+	var renameWatch = null;
+	var lastHostRenameAt = 0;
+	var initialTitleSeeded = false;
 	var TITLE_EXTENSION_RE = /\.(?:docx?|docm|dotx?|xlsx?|xlsm|xltx?|pptx?|pptm|potx?|odt|ods|odp|odg|pdf|txt|rtf|csv)$/i;
 
 	function displayTitleName(value) {
@@ -4174,13 +4190,23 @@ window.addEventListener('message', function(e) {
 		}
 	}
 
+	function isPlaceholderTitle(value) {
+		var display = displayTitleName(value).trim().toLowerCase();
+		if (!display) return true;
+		return /^untitled document( \(\d+\))?$/.test(display) ||
+			/^(document|spreadsheet|presentation|drawing) 1$/.test(display);
+	}
+
 	function applyPreferredTitle() {
-		if (!preferredTitle) return;
+		var titleValue = previewTitle || preferredTitle;
+		if (!titleValue) return;
 		try {
 			var current = document.title || '';
-			var suffixIndex = current.indexOf(' - ');
+			// The product suffix is the last " - " separator; a document name
+			// may itself contain " - ".
+			var suffixIndex = current.lastIndexOf(' - ');
 			var suffix = suffixIndex >= 0 ? current.slice(suffixIndex) : ' - Unity Office';
-			var next = displayTitleName(preferredTitle) + suffix;
+			var next = displayTitleName(titleValue) + suffix;
 			if (current !== next) document.title = next;
 		} catch (e) {}
 	}
@@ -4203,21 +4229,229 @@ window.addEventListener('message', function(e) {
 		});
 	}
 
-	function applyTitle(newName) {
-		preferredTitle = newName;
-		try {
-			var map = window.app && window.app.map;
-			if (map && map.wopi && typeof map.wopi.onRenameFile === 'function') {
-				map.wopi.onRenameFile(newName);
-			}
-		} catch (e) {}
-		applyPreferredTitle();
+	function setTitleSurfaces(newName) {
 		try {
 			var input = document.getElementById('document-name-input');
-			if (input) input.value = newName;
+			if (input) {
+				input.value = newName;
+				input.setAttribute('data-cooltip', newName);
+			}
 			var title = document.querySelector('.document-title');
 			if (title) title.textContent = displayTitleName(newName);
+			var titlebar = document.getElementById('document-titlebar');
+			if (titlebar) titlebar.setAttribute('data-unity-doc-name', newName);
 		} catch (e) {}
+	}
+
+	function updateTitleUrl(newName) {
+		if (typeof unityIsDirect === 'undefined' || !unityIsDirect) return;
+		try {
+			var url = new URL(window.location.href);
+			url.searchParams.set('title', newName);
+			url.searchParams.set('name', newName);
+			window.history.replaceState({}, '', url.toString());
+		} catch (e) {}
+	}
+
+	function stopRenameWatch() {
+		if (renameWatch) {
+			clearInterval(renameWatch);
+			renameWatch = null;
+		}
+	}
+
+	function setCommittedTitle(newName, options) {
+		if (!newName) return;
+		options = options || {};
+		var previousPath = options.path || unityCurrentWebdavPath || '';
+		if (!previousPath) {
+			try { previousPath = getUnityWebdavPath(); } catch (e) { previousPath = ''; }
+		}
+		preferredTitle = newName;
+		previewTitle = '';
+		renameTarget = '';
+		stopRenameWatch();
+		applyPreferredTitle();
+		setTitleSurfaces(newName);
+		unityCurrentDocName = newName;
+		if (options.path) {
+			unityCurrentWebdavPath = options.path;
+		} else if (previousPath) {
+			var slash = previousPath.lastIndexOf('/');
+			unityCurrentWebdavPath = (slash >= 0 ? previousPath.slice(0, slash + 1) : '') + newName;
+		}
+		updateTitleUrl(newName);
+		if (options.notifyWopi) {
+			try {
+				var map = window.app && window.app.map;
+				if (map && map.wopi && typeof map.wopi.onRenameFile === 'function') {
+					map.wopi.onRenameFile(newName);
+				}
+			} catch (e) {}
+		}
+	}
+
+	function commitCoreTitle(newName) {
+		if (!newName) return;
+		// The dashboard rename can arrive before the core reload reports the old
+		// name. Do not let that stale event undo the newer host-side rename.
+		if (!previewTitle && lastHostRenameAt && Date.now() - lastHostRenameAt < 15000 &&
+			displayTitleName(newName) !== displayTitleName(preferredTitle)) {
+			return;
+		}
+		setCommittedTitle(newName, {});
+	}
+
+	function startRenameWatch(target) {
+		stopRenameWatch();
+		var started = Date.now();
+		renameWatch = setInterval(function () {
+			if (!previewTitle || displayTitleName(previewTitle) !== displayTitleName(target)) {
+				stopRenameWatch();
+				return;
+			}
+			var base = '';
+			try {
+				var map = window.app && window.app.map;
+				if (map && map.wopi) base = map.wopi.BreadcrumbDocName || map.wopi.BaseFileName || '';
+			} catch (e) {}
+			if (base && displayTitleName(base) === displayTitleName(target)) {
+				setCommittedTitle(base, {});
+				return;
+			}
+			// A rename saves before it renames. Give large documents time to
+			// finish; on failure, fall back to the last committed title.
+			if (Date.now() - started > 60000) {
+				previewTitle = '';
+				applyPreferredTitle();
+				setTitleSurfaces(preferredTitle);
+				stopRenameWatch();
+			}
+		}, 500);
+	}
+
+	function onRenameInput() {
+		if (!renameInput) return;
+		var value = String(renameInput.value || '').trim();
+		previewTitle = value || preferredTitle;
+		applyPreferredTitle();
+		setTitleSurfaces(previewTitle);
+	}
+
+	function onRenameDialogClosed() {
+		if (!renameDialog) return;
+		var submitted = renameSubmitted;
+		var target = renameTarget || (renameInput && renameInput.value) || previewTitle;
+		renameDialog = null;
+		renameInput = null;
+		renameSubmitted = false;
+		renameTarget = '';
+		if (!submitted || !target || !String(target).trim() ||
+			displayTitleName(target) === displayTitleName(renameBaseline)) {
+			previewTitle = '';
+			applyPreferredTitle();
+			setTitleSurfaces(preferredTitle);
+			renameBaseline = '';
+			return;
+		}
+		renameBaseline = '';
+		previewTitle = String(target).trim();
+		applyPreferredTitle();
+		setTitleSurfaces(previewTitle);
+		startRenameWatch(previewTitle);
+	}
+
+	function attachRenameInput() {
+		var dialog = document.getElementById('modal-dialog-rename-modal');
+		if (!dialog) return;
+		var input = dialog.querySelector('#input-modal-input');
+		if (!input || input._unityRenameLive) return;
+		input._unityRenameLive = true;
+		stopRenameWatch();
+		renameDialog = dialog;
+		renameInput = input;
+		renameBaseline = preferredTitle;
+		renameSubmitted = false;
+		renameTarget = '';
+		previewTitle = '';
+		input.addEventListener('input', onRenameInput);
+		input.addEventListener('keydown', function (event) {
+			if (event.key === 'Enter' || event.keyCode === 13) {
+				renameSubmitted = true;
+				renameTarget = input.value;
+			}
+		});
+		var closeTimer = setInterval(function () {
+			if (document.body.contains(dialog)) return;
+			clearInterval(closeTimer);
+			onRenameDialogClosed();
+		}, 250);
+	}
+
+	function openRenameWatcher() {
+		var attempts = 0;
+		function tryAttach() {
+			attachRenameInput();
+			if (!renameInput && attempts++ < 20) setTimeout(tryAttach, 50);
+		}
+		tryAttach();
+	}
+
+	function installCoreTitleEvents() {
+		var map = window.app && window.app.map;
+		if (!map) return false;
+		if (!map._unityRenameTitleEvents) {
+			map._unityRenameTitleEvents = true;
+			if (typeof map.on === 'function') {
+				map.on('postMessage', function (event) {
+					if (!event) return;
+					var id = event.msgId || event.MessageId;
+					var args = event.args || event.Values || {};
+					if (id === 'Doc_Title') {
+						var name = args.DocName || args.Docname;
+						if (!name && args.Title) {
+							name = String(args.Title);
+							var dash = name.lastIndexOf(' - ');
+							if (dash > 0) name = name.slice(0, dash);
+						}
+						if (name) commitCoreTitle(name);
+					} else if (id === 'File_Rename') {
+						var newName = args.NewName || args.newName;
+						if (newName) {
+							try { newName = decodeURIComponent(newName); } catch (e) {}
+							commitCoreTitle(newName);
+						}
+					}
+				});
+			}
+		}
+		var ui = map.uiManager;
+		if (ui && !ui._unityRenameModalHooked && typeof ui.showInputModal === 'function') {
+			ui._unityRenameModalHooked = true;
+			var originalShowInputModal = ui.showInputModal;
+			ui.showInputModal = function (id) {
+				var result = originalShowInputModal.apply(this, arguments);
+				if (id === 'rename-modal') openRenameWatcher();
+				return result;
+			};
+		}
+		if (!initialTitleSeeded) {
+			initialTitleSeeded = true;
+			try {
+				var wopi = map.wopi;
+				var base = wopi && (wopi.BreadcrumbDocName || wopi.BaseFileName);
+				if (base && (!preferredTitle || isPlaceholderTitle(preferredTitle) ||
+					displayTitleName(base) === displayTitleName(preferredTitle))) {
+					setCommittedTitle(base, {});
+				}
+			} catch (e) {}
+		}
+		return Boolean(ui);
+	}
+
+	function applyTitle(newName, newPath) {
+		lastHostRenameAt = Date.now();
+		setCommittedTitle(newName, { notifyWopi: true, path: newPath || '' });
 	}
 
 	function readLatestEvent() {
@@ -4241,7 +4475,7 @@ window.addEventListener('message', function(e) {
 		if (ts && ts <= lastTs) return;
 		lastTs = ts || Date.now();
 
-		applyTitle(payload.newName);
+		applyTitle(payload.newName, payload.newPath);
 
 		if (isDocumentModified() || !payload.url) return;
 		var current = window.location.pathname + window.location.search;
@@ -4271,6 +4505,33 @@ window.addEventListener('message', function(e) {
 		} catch (e) {}
 		processLatest();
 		installTitleGuard();
+
+		// The rename dialog is a JSDialog created after showInputModal().
+		// Remember an OK click before the dialog is removed so a submitted
+		// rename keeps its live preview while Cancel/Escape restores it.
+		document.addEventListener('click', function (event) {
+			if (!renameDialog || !renameInput) return;
+			var el = event.target;
+			while (el && el !== renameDialog) {
+				if (el.id === 'response-ok') {
+					renameSubmitted = true;
+					renameTarget = renameInput.value;
+					return;
+				}
+				el = el.parentElement;
+			}
+		}, true);
+
+		// Hook the map and UIManager once they exist. The core may have
+		// already emitted the first Doc_Title, so installCoreTitleEvents()
+		// also seeds the real BaseFileName over a placeholder URL title.
+		var titleHookAttempts = 0;
+		var titleHookTimer = setInterval(function () {
+			titleHookAttempts++;
+			var ready = false;
+			try { ready = installCoreTitleEvents(); } catch (e) {}
+			if (ready || titleHookAttempts > 60) clearInterval(titleHookTimer);
+		}, 500);
 
 		window.addEventListener('storage', function (event) {
 			if (event.key !== STORAGE_KEY || !event.newValue) return;
