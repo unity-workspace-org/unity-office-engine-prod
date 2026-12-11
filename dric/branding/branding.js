@@ -4260,12 +4260,63 @@ window.addEventListener('message', function(e) {
 		}
 	}
 
+	function fileIdForPath(fileId, newPath) {
+		if (!fileId || fileId.indexOf('udrive_') !== 0) return fileId;
+		var decoded = decodeIdPath(fileId);
+		// Canonical spaces ids are opaque room ids and do not encode the file
+		// name, so the id is unchanged by a rename.
+		if (decoded.indexOf('spaces/') === 0 && decoded.indexOf('!') !== -1) return fileId;
+		var suffix = '';
+		var suffixMatch = fileId.match(/(_u[0-9a-f]{10})$/i);
+		if (suffixMatch) suffix = suffixMatch[1];
+		try {
+			var b64 = btoa(unescape(encodeURIComponent(newPath)))
+				.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+			return 'udrive_' + b64 + suffix;
+		} catch (e) {
+			return fileId;
+		}
+	}
+
+	function notifyOpenerRename(oldName, newName, oldPath, newPath) {
+		if (typeof unityIsDirect === 'undefined' || !unityIsDirect) return;
+		if (!window.opener || window.opener.closed) return;
+		try {
+			var oldId = getUnityFileId();
+			var newId = fileIdForPath(oldId, newPath || newName);
+			var appName = getUnityEditorApp();
+			var url = '/' + appName +
+				'?id=' + encodeURIComponent(newId) +
+				'&title=' + encodeURIComponent(newName) +
+				'&storage=udrive';
+			if (newPath) url += '&webdavPath=' + encodeURIComponent(newPath);
+			window.opener.postMessage({
+				type: 'unity:file-renamed',
+				payload: {
+					oldId: oldId,
+					newId: newId,
+					oldName: oldName,
+					newName: newName,
+					oldPath: oldPath,
+					newPath: newPath,
+					url: url
+				}
+			}, '*');
+		} catch (e) {}
+	}
+
 	function setCommittedTitle(newName, options) {
 		if (!newName) return;
 		options = options || {};
-		var previousPath = options.path || unityCurrentWebdavPath || '';
-		if (!previousPath) {
+		var oldName = preferredTitle || '';
+		var previousPath = unityCurrentWebdavPath || '';
+		if (!previousPath && !options.path) {
 			try { previousPath = getUnityWebdavPath(); } catch (e) { previousPath = ''; }
+		}
+		var nextPath = options.path || '';
+		if (!nextPath && previousPath) {
+			var slash = previousPath.lastIndexOf('/');
+			nextPath = (slash >= 0 ? previousPath.slice(0, slash + 1) : '') + newName;
 		}
 		preferredTitle = newName;
 		previewTitle = '';
@@ -4274,13 +4325,11 @@ window.addEventListener('message', function(e) {
 		applyPreferredTitle();
 		setTitleSurfaces(newName);
 		unityCurrentDocName = newName;
-		if (options.path) {
-			unityCurrentWebdavPath = options.path;
-		} else if (previousPath) {
-			var slash = previousPath.lastIndexOf('/');
-			unityCurrentWebdavPath = (slash >= 0 ? previousPath.slice(0, slash + 1) : '') + newName;
-		}
+		if (nextPath) unityCurrentWebdavPath = nextPath;
 		updateTitleUrl(newName);
+		if (options.notifyHost && oldName && displayTitleName(oldName) !== displayTitleName(newName)) {
+			notifyOpenerRename(oldName, newName, previousPath, nextPath);
+		}
 		if (options.notifyWopi) {
 			try {
 				var map = window.app && window.app.map;
@@ -4299,7 +4348,7 @@ window.addEventListener('message', function(e) {
 			displayTitleName(newName) !== displayTitleName(preferredTitle)) {
 			return;
 		}
-		setCommittedTitle(newName, {});
+		setCommittedTitle(newName, { notifyHost: Boolean(previewTitle) });
 	}
 
 	function startRenameWatch(target) {
@@ -4316,7 +4365,7 @@ window.addEventListener('message', function(e) {
 				if (map && map.wopi) base = map.wopi.BreadcrumbDocName || map.wopi.BaseFileName || '';
 			} catch (e) {}
 			if (base && displayTitleName(base) === displayTitleName(target)) {
-				setCommittedTitle(base, {});
+				setCommittedTitle(base, { notifyHost: true });
 				return;
 			}
 			// A rename saves before it renames. Give large documents time to
