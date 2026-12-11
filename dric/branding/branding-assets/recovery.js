@@ -69,7 +69,12 @@
 	}
 
 	function reopenUrl() {
-		var url = validReopen(reopenRaw);
+		// The rename controller rewrites unity_reopen in place after a commit.
+		// Re-read the current URL so recovery follows the renamed doc instead
+		// of the pre-rename snapshot captured at load time.
+		var currentReopen = '';
+		try { currentReopen = new URLSearchParams(window.location.search).get('unity_reopen') || ''; } catch (e) {}
+		var url = validReopen(currentReopen || reopenRaw);
 		if (url) return url;
 		if (cleanRaw && cleanRaw.charAt(0) === '/') {
 			try {

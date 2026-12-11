@@ -4253,12 +4253,26 @@ window.addEventListener('message', function(e) {
 		} catch (e) {}
 	}
 
-	function updateTitleUrl(newName) {
+	function updateTitleUrl(newName, newPath) {
 		if (typeof unityIsDirect === 'undefined' || !unityIsDirect) return;
 		try {
 			var url = new URL(window.location.href);
 			url.searchParams.set('title', newName);
 			url.searchParams.set('name', newName);
+			// The recovery overlay reopens through /api/editor/open. Keep its
+			// embedded id/title/path on the renamed document as well, otherwise
+			// a socket recovery immediately after a rename resurrects the old
+			// path and shows the branded reconnect fallback.
+			var reopenRaw = url.searchParams.get('unity_reopen');
+			if (reopenRaw) {
+				var reopen = new URL(reopenRaw);
+				var oldId = reopen.searchParams.get('id') || getUnityFileId();
+				var nextId = fileIdForPath(oldId, newPath || newName);
+				reopen.searchParams.set('id', nextId);
+				reopen.searchParams.set('title', newName);
+				if (newPath) reopen.searchParams.set('webdavPath', newPath);
+				url.searchParams.set('unity_reopen', reopen.toString());
+			}
 			window.history.replaceState({}, '', url.toString());
 		} catch (e) {}
 	}
@@ -4336,7 +4350,7 @@ window.addEventListener('message', function(e) {
 		setTitleSurfaces(newName);
 		unityCurrentDocName = newName;
 		if (nextPath) unityCurrentWebdavPath = nextPath;
-		updateTitleUrl(newName);
+		updateTitleUrl(newName, nextPath);
 		if (options.notifyHost && oldName && displayTitleName(oldName) !== displayTitleName(newName)) {
 			notifyOpenerRename(oldName, newName, previousPath, nextPath);
 		}
