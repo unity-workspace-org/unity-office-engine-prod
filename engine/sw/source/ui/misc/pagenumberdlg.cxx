@@ -125,6 +125,24 @@ void SwPageNumberDlg::SetPageNumberType(SvxNumType nSet)
     m_xPageNumberTypeLB->set_active_id(nSet);
 }
 
+void SwPageNumberDlg::SetPageNumberPosition(int nSet)
+{
+    m_aPageNumberPosition = nSet;
+    m_xPageNumberPosition->set_active(nSet);
+    updateImage();
+}
+
+void SwPageNumberDlg::SetPageNumberAlignment(int nSet)
+{
+    m_aPageNumberAlignment = nSet;
+    m_xPageNumberAlignment->set_active(nSet);
+    if (nSet == 1) // centered
+        m_xMirrorOnEvenPages->set_sensitive(false);
+    else
+        m_xMirrorOnEvenPages->set_sensitive(true);
+    updateImage();
+}
+
 void SwPageNumberDlg::updateImage()
 {
     int nBackgroundWidth = 75;

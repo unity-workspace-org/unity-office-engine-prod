@@ -243,6 +243,8 @@ public:
     virtual bool GetFitIntoExistingMargins() const = 0;
     virtual SvxNumType GetPageNumberType() const = 0;
     virtual void SetPageNumberType(SvxNumType nSet) = 0;
+    virtual void SetPageNumberPosition(int nSet) = 0;
+    virtual void SetPageNumberAlignment(int nSet) = 0;
 };
 
 /**

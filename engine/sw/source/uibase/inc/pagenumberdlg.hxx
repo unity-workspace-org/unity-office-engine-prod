@@ -60,6 +60,8 @@ public:
     bool GetFitIntoExistingMargins() const;
     SvxNumType GetPageNumberType() const { return m_nPageNumberType; }
     void SetPageNumberType(SvxNumType nSet);
+    void SetPageNumberPosition(int nSet);
+    void SetPageNumberAlignment(int nSet);
 };
 
 /* vim:set shiftwidth=4 softtabstop=4 expandtab: */

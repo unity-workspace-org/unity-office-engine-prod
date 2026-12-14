@@ -1156,6 +1156,28 @@ FIELD_INSERT:
         const SwPageDesc& rCurrDesc = rSh.GetPageDesc(rSh.GetCurPageDesc());
         pDlg->SetPageNumberType(rCurrDesc.GetNumType().GetNumberingType());
 
+        const OUString aWizardPrefix(u"PageNumWizard_"_ustr);
+        const OUString aWizardHeaderPrefix = aWizardPrefix + u"HEADER_"_ustr;
+        const OUString aCurrStyleName = rCurrDesc.GetName().toString();
+        IDocumentMarkAccess& rInitIDMA = *rSh.getIDocumentMarkAccess();
+        for (auto it = rInitIDMA.getAllMarksBegin(); it != rInitIDMA.getAllMarksEnd(); ++it)
+        {
+            const OUString aName = (*it)->GetName().toString();
+            if (!aName.startsWith(aWizardPrefix) || !aName.contains(aCurrStyleName))
+                continue;
+
+            pDlg->SetPageNumberPosition(aName.startsWith(aWizardHeaderPrefix) ? 0 : 1);
+
+            SwTextNode* pTextNode = (*it)->GetMarkStart().GetNode().GetTextNode();
+            if (pTextNode)
+            {
+                const SvxAdjust eAdjust = pTextNode->GetSwAttrSet().GetAdjust().GetAdjust();
+                pDlg->SetPageNumberAlignment(
+                    eAdjust == SvxAdjust::Left ? 0 : eAdjust == SvxAdjust::Right ? 2 : 1);
+            }
+            break;
+        }
+
         pDlg->StartExecuteAsync([pShell, &rSh, pDlg](int nResult) {
             if ( nResult == RET_OK )
             {
@@ -1176,6 +1198,29 @@ FIELD_INSERT:
                 const OUString sBookmarkName(OUString::Concat("PageNumWizard_")
                     + (bHeader ? "HEADER" : "FOOTER") + "_" + rDesc.GetName().toString());
                 IDocumentMarkAccess& rIDMA = *rSh.getIDocumentMarkAccess();
+
+                // Remove every wizard page number for this page style, in both
+                // header and footer, regardless of the virtual page number. An
+                // old field in the other position or on another page otherwise
+                // remains and the new field is inserted beside it.
+                const OUString aWizardPrefix(u"PageNumWizard_"_ustr);
+                const OUString aCurrStyleName = rDesc.GetName().toString();
+                std::vector<SwMarkName> aOldPageNumbers;
+                for (auto it = rIDMA.getAllMarksBegin(); it != rIDMA.getAllMarksEnd(); ++it)
+                {
+                    const OUString aName = (*it)->GetName().toString();
+                    if (aName.startsWith(aWizardPrefix) && aName.contains(aCurrStyleName))
+                        aOldPageNumbers.push_back((*it)->GetName());
+                }
+                for (const auto& aOldName : aOldPageNumbers)
+                {
+                    auto ppOld = rIDMA.findMark(aOldName);
+                    if (ppOld != rIDMA.getAllMarksEnd() && *ppOld)
+                    {
+                        SwPaM aDeleteOldPageNum((*ppOld)->GetMarkStart(), (*ppOld)->GetMarkEnd());
+                        rDoc.getIDocumentContentOperations().DeleteAndJoin(aDeleteOldPageNum);
+                    }
+                }
 
                 // Allow wizard to be re-run: delete previously wizard-inserted page number.
                 // Try before creating non-shared header: avoid copying ODD bookmark onto EVEN page.

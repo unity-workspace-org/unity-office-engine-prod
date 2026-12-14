@@ -789,6 +789,8 @@ public:
     bool GetFitIntoExistingMargins() const override { return m_pDlg->GetFitIntoExistingMargins(); }
     SvxNumType GetPageNumberType() const override { return m_pDlg->GetPageNumberType(); }
     void SetPageNumberType(SvxNumType nSet) override { m_pDlg->SetPageNumberType(nSet); }
+    void SetPageNumberPosition(int nSet) override { m_pDlg->SetPageNumberPosition(nSet); }
+    void SetPageNumberAlignment(int nSet) override { m_pDlg->SetPageNumberAlignment(nSet); }
 };
 }
 
