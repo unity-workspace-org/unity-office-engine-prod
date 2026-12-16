@@ -29,8 +29,10 @@
 			? new TextDecoder('utf-8').decode(bytes)
 			: binary;
 		var clean = decoded.replace(/^\/+/, '');
-		if (clean.indexOf('spaces/') !== 0) return;
-		if (/^spaces\/[^/]+![^/]+$/.test(clean)) return;
+		var isLegacyPublic = clean.indexOf('remote.php/dav/public-files/') === 0 ||
+			clean.indexOf('public-files/') === 0;
+		if (clean.indexOf('spaces/') !== 0 && !isLegacyPublic) return;
+		if (clean.indexOf('spaces/') === 0 && /^spaces\/[^/]+![^/]+$/.test(clean)) return;
 
 		var portalOrigin = params.get('unity_portal_origin') || '';
 		var target;
