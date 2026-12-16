@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html ><head><base href="/browser/cc5614c67e/"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<html ><head><base href="/browser/10074b1a89/"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 <!--
   SPDX-License-Identifier: MPL-2.0
 
@@ -32,7 +32,7 @@
 
 
 
-<input type="hidden" id="init-uri-prefix" value="/browser/cc5614c67e/" />
+<input type="hidden" id="init-uri-prefix" value="/browser/10074b1a89/" />
 <input type="hidden" id="init-branding-name" value="" />
 
 
@@ -45,19 +45,19 @@
 
 
 
-<link rel="stylesheet" href="/browser/cc5614c67e/bundle.css?v=20261128-frame128" />
+<link rel="stylesheet" href="/browser/10074b1a89/bundle.css?v=20261128-frame128" />
 <!-- Cloudflare's cache key for this host ignores query strings, so a ?v= bump
      alone still serves the old file. Keep these versioned copies in sync with
      branding.js / branding.css when changing the overlay. -->
-<link rel="stylesheet" href="/browser/cc5614c67e/branding.css?v=20261130-icons3" />
-<link rel="localizations" href="/browser/cc5614c67e/l10n/localizations.json" type="application/vnd.oftn.l10n+json"/>
-   <link rel="localizations" href="/browser/cc5614c67e/l10n/help-localizations.json" type="application/vnd.oftn.l10n+json"/>
-   <link rel="localizations" href="/browser/cc5614c67e/l10n/uno-localizations.json" type="application/vnd.oftn.l10n+json"/>
+<link rel="stylesheet" href="/browser/10074b1a89/branding.css?v=20261130-icons3" />
+<link rel="localizations" href="/browser/10074b1a89/l10n/localizations.json" type="application/vnd.oftn.l10n+json"/>
+   <link rel="localizations" href="/browser/10074b1a89/l10n/help-localizations.json" type="application/vnd.oftn.l10n+json"/>
+   <link rel="localizations" href="/browser/10074b1a89/l10n/uno-localizations.json" type="application/vnd.oftn.l10n+json"/>
 
-<script src="/browser/cc5614c67e/qrcode-1.4.4.min.js"></script>
-<script src="/browser/cc5614c67e/branding-assets/recovery.js?v=20261212-renameext"></script>
-<script src="/browser/cc5614c67e/branding.js?v=20261212-video6"></script>
-<script src="/browser/cc5614c67e/branding-assets/image-manipulator.js?v=20261212-frameoverlay2"></script>
+<script src="/browser/10074b1a89/qrcode-1.4.4.min.js"></script>
+<script src="/browser/10074b1a89/branding-assets/recovery.js?v=20261215-lockreload2"></script>
+<script src="/browser/10074b1a89/branding.js?v=20261216-room3"></script>
+<script src="/browser/10074b1a89/branding-assets/image-manipulator.js?v=20261212-frameoverlay2"></script>
 <script>
 // The cached -5 overlay predates the id-query fallback. Direct mode rewrites
 // the address bar to ?id=udrive_... and may drop WOPISrc, which made Save As
@@ -319,7 +319,7 @@ window.unityDirectSaveAs = function () {
       data-use-integration-theme = "false"
       data-user-interface-mode = "notebookbar"
       data-vendor = "Collabora Productivity Limited"
-      data-version-path = "cc5614c67e"
+      data-version-path = "10074b1a89"
       data-wasm-enabled = "false"
       data-wopi-host-id = ""
       data-wopi-setting-base-url = ""
@@ -329,71 +329,159 @@ window.unityDirectSaveAs = function () {
 
 
 
-<script type="text/javascript" src="/browser/cc5614c67e/global.js?v=20261128-frame128"></script>
+<script type="text/javascript" src="/browser/10074b1a89/global.js?v=20261128-frame128"></script>
 
 
-<script type="text/javascript" src="/browser/cc5614c67e/templates/templates.js"></script>
+<script type="text/javascript" src="/browser/10074b1a89/templates/templates.js"></script>
 
 
 
 
-<script src="/browser/cc5614c67e/bundle.js?v=20261128-frame128" defer></script>
+<script src="/browser/10074b1a89/bundle.js?v=20261128-frame128" defer></script>
 
 <script>
-/* Unity Office: keep the Keycloak access token fresh for the editor session.
-   The editor shell has no parent frame, so the normal App_TokenExpired ->
-   Reset_Access_Token postMessage handshake is unavailable. Refresh through
-   /api/auth/session (same origin) and push the new token to the core. */
+/* Unity Office: keep the editor's WOPI access token fresh.
+   The direct editor has no parent frame, so the normal App_TokenExpired ->
+   Reset_Access_Token postMessage handshake is unavailable. Scoped WOPI tokens
+   are refreshed through /api/editor/token (same-origin on the editor host);
+   legacy Keycloak tokens fall back to the portal session endpoint. */
 (function () {
-    var accessTokenParam = new URLSearchParams(window.location.search).get('access_token') || '';
+    var params = new URLSearchParams(window.location.search);
+    var accessTokenParam = params.get('access_token') || '';
     if (!accessTokenParam) return;
     var inner = new URLSearchParams(accessTokenParam);
     var currentToken = inner.get('token') || '';
-    if (currentToken.indexOf('.') < 0) return; // public share / no Keycloak JWT
-    var refreshing = false;
-    var timer = null;
+    if (currentToken.indexOf('.') < 0) return;
 
-    function decodeExp(t) {
+    function decodePayload(t) {
         try {
             var parts = String(t || '').split('.');
-            if (parts.length !== 3) return 0;
+            if (parts.length !== 3) return null;
             var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
             while (b64.length % 4) b64 += '=';
-            var payload = JSON.parse(atob(b64));
-            return payload && payload.exp ? payload.exp * 1000 : 0;
-        } catch (e) { return 0; }
+            return JSON.parse(atob(b64));
+        } catch (e) { return null; }
     }
 
-    function applyToken(jwt) {
-        if (!jwt || !window.app || !window.app.socket) return;
-        inner.set('token', jwt);
-        var ttl = decodeExp(jwt);
-        window.app.socket.sendMessage('resetaccesstoken ' + inner.toString() + ' ' + (ttl || 0));
+    function decodeExp(t) {
+        var p = decodePayload(t);
+        return p && p.exp ? p.exp * 1000 : 0;
+    }
+
+    var claims = decodePayload(currentToken);
+    var scoped = !!claims && claims.iss === 'unity-office' &&
+        (claims.aud === 'wopi' ||
+            (Array.isArray(claims.aud) && claims.aud.indexOf('wopi') !== -1));
+
+    var REOPEN_KEY = 'unity_token_reopen_at';
+
+    function reopenTarget() {
+        var raw = params.get('unity_reopen') || '';
+        if (!raw) return '';
+        try {
+            var portalOrigin = params.get('unity_portal_origin') || '';
+            var base = window.location.origin;
+            if (portalOrigin) {
+                var po = new URL(portalOrigin);
+                if (po.protocol !== 'https:' && po.protocol !== 'http:') return '';
+                base = po.origin;
+            }
+            var url = new URL(raw, base);
+            if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+            if (url.origin !== base) return '';
+            if (url.pathname.replace(/\/+$/, '') !== '/api/editor/open') return '';
+            return url.toString();
+        } catch (e) { return ''; }
+    }
+
+    function reopenOnce() {
+        var now = Date.now();
+        var last = 0;
+        try { last = parseInt(sessionStorage.getItem(REOPEN_KEY) || '0', 10) || 0; } catch (e) {}
+        if (now - last < 15000) return false;
+        var target = reopenTarget();
+        if (!target) return false;
+        try { sessionStorage.setItem(REOPEN_KEY, String(now)); } catch (e) {}
+        window.location.replace(target);
+        return true;
+    }
+
+    function applyToken(accessTokenString, ttl) {
+        if (!accessTokenString || !window.app || !window.app.socket) return;
+        accessTokenParam = accessTokenString;
+        inner = new URLSearchParams(accessTokenString);
+        currentToken = inner.get('token') || '';
+        window.app.socket.sendMessage('resetaccesstoken ' + accessTokenString + ' ' + (ttl || 0));
         try {
             var opts = window.app.map && window.app.map.options;
             if (opts && opts.doc) {
                 var docUrl = new URL(opts.doc);
-                docUrl.searchParams.set('access_token', inner.toString());
+                docUrl.searchParams.set('access_token', accessTokenString);
                 opts.doc = docUrl.toString();
             }
             if (opts && opts.docParams) opts.docParams.access_token_ttl = String(ttl || 0);
         } catch (e) {}
-        currentToken = jwt;
     }
 
-    function refresh(force) {
+    var refreshing = false;
+
+    function refreshScoped() {
         if (refreshing) return;
-        var exp = decodeExp(currentToken);
-        if (!force && exp && exp - Date.now() > 45000) return;
         refreshing = true;
-        fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                if (data && data.authenticated && data.token) applyToken(data.token);
+        fetch('/api/editor/token', {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accessToken: accessTokenParam })
+        })
+            .then(function (r) {
+                return r.json().catch(function () { return null; }).then(function (data) {
+                    return { ok: r.ok, status: r.status, data: data };
+                });
+            })
+            .then(function (res) {
+                if (res.ok && res.data && res.data.access_token) {
+                    applyToken(res.data.access_token, res.data.access_token_ttl || 0);
+                    return;
+                }
+                if (res.status === 401 && res.data &&
+                    (res.data.reopen || res.data.error === 'token_expired' || res.data.error === 'session_revoked')) {
+                    reopenOnce();
+                }
             })
             .catch(function () {})
             .finally(function () { refreshing = false; });
     }
+
+    function refreshLegacy() {
+        if (refreshing) return;
+        refreshing = true;
+        var base = params.get('unity_portal_origin') || '';
+        var url = (base ? base.replace(/\/$/, '') : '') + '/api/auth/session';
+        fetch(url, { credentials: 'include', cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data || !data.token) return;
+                inner.set('token', data.token);
+                applyToken(inner.toString(), decodeExp(data.token));
+            })
+            .catch(function () {})
+            .finally(function () { refreshing = false; });
+    }
+
+    function refresh(force) {
+        var exp = decodeExp(currentToken);
+        if (!force && exp && exp - Date.now() > 5 * 60 * 1000) return;
+        if (scoped) refreshScoped(); else refreshLegacy();
+    }
+
+    // A reloaded tab can already carry an expired scoped token (for example
+    // one left open from an earlier day). Re-minting cannot use an expired
+    // credential, so send the browser through /api/editor/open using the
+    // portal session instead of letting the editor show "expired session".
+    var initialExp = decodeExp(currentToken);
+    if (initialExp && initialExp <= Date.now() + 5000 && reopenOnce()) return;
 
     function attach() {
         if (!window.app || !window.app.map || !window.app.socket) return false;
@@ -412,6 +500,7 @@ window.unityDirectSaveAs = function () {
         return true;
     }
 
+    var timer = null;
     var attempts = 0;
     var boot = setInterval(function () {
         attempts++;

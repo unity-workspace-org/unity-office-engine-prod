@@ -685,4 +685,5 @@
     </node>
 </item>
 
+  <item oor:path="/org.openoffice.Office.Writer/Content/Display"><prop oor:name="ShowBoundaries" oor:op="fuse"><value>false</value></prop></item>
 </oor:items>

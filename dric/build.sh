@@ -133,6 +133,9 @@ if [ "$SKIP_STAGE" != "1" ]; then
   mkdir -p "$DIST/branding-assets"
   cp "$ROOT/dric/branding/branding-assets/cool-branded.html" "$DIST/branding-assets/cool-branded.html"
   cp "$ROOT/dric/branding/branding-assets/recovery.js" "$DIST/branding-assets/recovery.js"
+  if [ -f "$ROOT/dric/branding/branding-assets/image-manipulator.js" ]; then
+    cp "$ROOT/dric/branding/branding-assets/image-manipulator.js" "$DIST/branding-assets/image-manipulator.js"
+  fi
 
   note "wiring branding into cool.html"
   python3 - "$DIST/cool.html" <<'PY'
@@ -144,9 +147,9 @@ css = '<!--%BRANDING_CSS%-->'
 js = '<!--%BRANDING_JS%-->'
 if css not in s or js not in s:
     raise SystemExit('branding placeholders missing from cool.html')
-recovery = '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding-assets/recovery.js?v=20261212-renameext"></script>'
-s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css?v=20261210-lockfix" />')
-s = s.replace(js, recovery + '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261212-video6"></script>')
+recovery = '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding-assets/recovery.js?v=20261215-lockreload2"></script>'
+s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css?v=20261130-icons3" />')
+s = s.replace(js, recovery + '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261216-room3"></script>')
 cool.write_text(s)
 PY
   mkdir -p "$DIST/images"

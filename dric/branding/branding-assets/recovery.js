@@ -15,9 +15,9 @@
 
 	window.__UNITY_RECOVERY_ACTIVE = true;
 
-	var VERSION = '20261211-toolbar';
-	var RECOVERY_KEY = 'unity_editor_recovery_at';
-	var COUNT_KEY = 'unity_editor_recovery_count';
+	var VERSION = '20261215-lockreload2';
+	var RECOVERY_KEY = 'unity_editor_recovery_at_v2';
+	var COUNT_KEY = 'unity_editor_recovery_count_v2';
 	var MAX_ATTEMPTS = 2;
 	var RECOVERY_WINDOW_MS = 10 * 60 * 1000;
 	var COALESCE_MS = 2000;
@@ -89,6 +89,16 @@
 		return validBack(backRaw) || portalOrigin || '/';
 	}
 
+	function currentEditorUrl() {
+		try {
+			var url = new URL(window.location.href);
+			if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+			return url.toString();
+		} catch (e) {
+			return '';
+		}
+	}
+
 	function readonlyUrl(url) {
 		if (!url) return url;
 		try {
@@ -127,7 +137,7 @@
 				window.sessionStorage.removeItem(RECOVERY_KEY);
 				window.sessionStorage.removeItem(COUNT_KEY);
 			} catch (e) {}
-		}, 60 * 1000);
+		}, 15 * 1000);
 	}
 
 	function beacon(reason, attempt) {
@@ -227,7 +237,7 @@
 	}
 
 	function go(reason, attempt) {
-		var target = reopenUrl();
+		var target = reason === 'lock' ? currentEditorUrl() : reopenUrl();
 		if (!target) {
 			showFallback(
 				'Reconnect failed',
@@ -239,6 +249,20 @@
 		}
 
 		beacon(reason, attempt);
+
+		if (reason === 'lock') {
+			// A lock failure is usually caused by the engine invalidating its
+			// in-memory access token or by an old session that is still closing
+			// after a permission change. Reloading the current editor clears that
+			// state and is the recovery users already perform manually. Opening
+			// /api/editor/open instead creates a new session while the old locked
+			// session is still closing, which loops into "Still reconnecting".
+			// Give the old socket a little longer to release on the second try.
+			var delay = attempt >= 1 ? 2200 : 1200;
+			showReconnecting('Your last saved version is safe. Reloading the editor\u2026');
+			window.setTimeout(function () { window.location.reload(); }, delay);
+			return;
+		}
 
 		if (attempt === 1) {
 			showReconnecting('Your last saved version is safe. Reopening the editor\u2026');
@@ -260,20 +284,21 @@
 				'You are offline',
 				'Reconnect to the network and click Retry. Your last saved version is safe in Drive.',
 				reason === 'lock',
-				reopenUrl()
+				reason === 'lock' ? currentEditorUrl() : reopenUrl()
 			);
 			return;
 		}
 
 		var state = attempts();
-		if (state.count >= MAX_ATTEMPTS) {
+		var maxAttempts = MAX_ATTEMPTS;
+		if (state.count >= maxAttempts) {
 			showFallback(
-				'Still reconnecting',
+				reason === 'lock' ? 'Document is still locked' : 'Still reconnecting',
 				reason === 'lock'
-					? 'The document is still locked or the session could not be renewed. Retry to open it for editing, or open it read-only without losing your last saved version.'
+					? 'Another session may still hold this document. Retry to open it for editing, or open read-only without losing your last saved version.'
 					: 'We could not restore the editor session automatically. Your last saved version is safe in Drive.',
 				reason === 'lock',
-				reopenUrl()
+				reason === 'lock' ? currentEditorUrl() : reopenUrl()
 			);
 			return;
 		}

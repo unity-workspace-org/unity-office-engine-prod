@@ -1,5 +1,54 @@
 /* (C) Unity Office 2026, All Rights Reserved */
 
+/* Upgrade legacy WebDAV-path editor tabs to the canonical UDrive room id.
+ *
+ * Collabora groups live collaborators by the WOPISrc file id. Older tabs or
+ * links that used a WebDAV path (including folder-id paths such as
+ * `spaces/<drive>!<folder>/File.docx`) opened a second Collabora room for the
+ * same document, which breaks real-time editing and triggers storage-change
+ * conflict dialogs. Reopen through the portal once to mint the canonical id;
+ * sessionStorage prevents a loop if resolution is temporarily unavailable.
+ */
+(function () {
+	try {
+		var params = new URLSearchParams(window.location.search);
+		var reopen = params.get('unity_reopen') || '';
+		if (!reopen) return;
+		var wopi = params.get('WOPISrc') || '';
+		var match = /\/wopi\/files\/([^/?#]+)/.exec(wopi);
+		if (!match) return;
+		var fileId = decodeURIComponent(match[1]);
+		if (fileId.indexOf('udrive_') !== 0) return;
+
+		var b64 = fileId.slice(7).replace(/-/g, '+').replace(/_/g, '/');
+		while (b64.length % 4) b64 += '=';
+		var binary = atob(b64);
+		var bytes = new Uint8Array(binary.length);
+		for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+		var decoded = typeof TextDecoder !== 'undefined'
+			? new TextDecoder('utf-8').decode(bytes)
+			: binary;
+		var clean = decoded.replace(/^\/+/, '');
+		if (clean.indexOf('spaces/') !== 0) return;
+		if (/^spaces\/[^/]+![^/]+$/.test(clean)) return;
+
+		var portalOrigin = params.get('unity_portal_origin') || '';
+		var target;
+		try {
+			target = new URL(reopen, window.location.href);
+			if (portalOrigin && target.origin !== portalOrigin) return;
+			if (target.pathname.replace(/\/+$/, '') !== '/api/editor/open') return;
+		} catch (e) { return; }
+
+		var retryKey = 'unity_room_canon_' + fileId.slice(-40);
+		try {
+			if (sessionStorage.getItem(retryKey)) return;
+			sessionStorage.setItem(retryKey, '1');
+		} catch (e) {}
+		window.location.replace(target.toString());
+	} catch (e) {}
+})();
+
 /* Keep editor HTTP/clipboard requests on the document origin.
  *
  * The editor shell may be served under office.unity-workspace.com while the
@@ -977,7 +1026,20 @@ function unityInstallDirectNavigation() {
 
 	// Close document -> back to Drive / Workspace.
 	document.addEventListener('click', function (e) {
-		var el = e.target;
+		var target = e.target;
+		if (!target) return;
+
+		// Dialog and sidebar close buttons (for example the Formula
+		// "Elements" deck) only close their own panel. Their aria-label is
+		// also "Close"; walking their ancestors below used to match it and
+		// send the whole editor back to Drive.
+		try {
+			if (typeof target.closest === 'function' &&
+				target.closest('.ui-panel-container, .sidebar, .jsdialog-window, .modalpopup, [role="dialog"], #mobile-wizard'))
+				return;
+		} catch (err) {}
+
+		var el = target;
 		while (el && el !== document.body && el !== document.documentElement) {
 			if (typeof el.getAttribute !== 'function') {
 				el = el.parentElement;
@@ -985,13 +1047,15 @@ function unityInstallDirectNavigation() {
 			}
 			var id = (el.id || '').toLowerCase();
 			var cmd = (el.getAttribute('data-command') || el.getAttribute('command') || '').toLowerCase();
-			var title = (el.getAttribute('title') || el.getAttribute('aria-label') || '').toLowerCase();
 			var className = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
 
+			// Only the document close control: the topbar close button, an
+			// explicit closedoc command, or a close-document marker. A generic
+			// title/aria-label "Close" is a panel/dialog close, not the document.
 			var isClose =
 				cmd === '.uno:closedoc' || cmd === '.uno:closewin' || cmd === 'closedoc' ||
 				id === 'close-document' || className.indexOf('close-document') !== -1 ||
-				(title === 'close document' || title === 'close') && (className.indexOf('close') !== -1 || id.indexOf('close') !== -1);
+				id === 'closebutton' || className.indexOf('closebuttonimage') !== -1;
 
 			if (isClose) {
 				e.preventDefault();
@@ -1008,6 +1072,48 @@ function unityInstallDirectNavigation() {
 }
 
 unityInstallDirectNavigation();
+
+// --- SIDEBAR DECK CLOSE ------------------------------------------------------
+// The overlay-deck close button sends the deck's own UNO command. When the
+// deck was opened while the sidebar was hidden (Insert > Formula opens the
+// Math Elements deck), core re-opens the same deck instead of hiding the
+// sidebar, so the X appears to do nothing. Close the client sidebar directly,
+// and return to the Properties deck when that is where the user came from.
+(function unityInstallSidebarClose() {
+	document.addEventListener('click', function (e) {
+		var target = e.target;
+		if (!target || typeof target.closest !== 'function') return;
+		var button = target.closest('.ui-panel-close-button');
+		if (!button) return;
+
+		var map = window.app && window.app.map;
+		var sidebar = map && map.sidebar;
+		if (!sidebar) return;
+
+		e.preventDefault();
+		e.stopPropagation();
+		e.stopImmediatePropagation();
+
+		try {
+			var deckState = sidebar.deckState || {};
+			var origin = deckState.openedFrom;
+			if (origin && origin.deckId === 'PropertyDeck' &&
+				origin.forCommand === deckState.targetDeckCommand &&
+				typeof map.sendUnoCommand === 'function') {
+				map.sendUnoCommand('.uno:SidebarDeck.PropertyDeck');
+			} else if (typeof sidebar.closeSidebar === 'function') {
+				sidebar.closeSidebar();
+			}
+		} catch (err) {}
+
+		// The hovered button is removed with the deck, so its tooltip would
+		// otherwise stay on screen over the Properties deck.
+		try {
+			var cooltip = document.getElementById('cooltip');
+			if (cooltip) cooltip.style.visibility = 'hidden';
+		} catch (err) {}
+	}, true);
+})();
 
 // --- BOUNDED POLLING ---------------------------------------------------------
 // Overlay maintenance tasks used to run on forever-intervals, waking the main
@@ -5103,10 +5209,14 @@ window.addEventListener('message', function(e) {
     }, true);
 })();
 
-// --- PASTED IMAGE DOWNSCALE -------------------------------------------------
-// Insert > Image is handled by Map.FileInserter, which downscales. Pasting an
-// image bypasses that path and sends the full bitmap over the WebSocket, which
-// can reset a large session. Downscale at the clipboard sink as well.
+// --- PASTED IMAGE DOWNSCALE / ANCHOR ----------------------------------------
+// Insert > Image is handled by Map.FileInserter, which downscales and inserts
+// a movable floating frame. Pasting an image through the WOPI paste command
+// instead uses core's doc_paste, which forces Writer images to be anchored as
+// characters (inline with text). That makes text selection highlight/delete
+// the image and prevents moving it. Downscale at the clipboard sink and route
+// Writer image pastes through FileInserter so they get a normal paragraph-
+// anchored floating frame as well.
 (function installPasteImageDownscale() {
 	var MAX_DIM = 720;
 	var MAX_BYTES = 10 * 1024 * 1024;
@@ -5174,6 +5284,17 @@ window.addEventListener('message', function(e) {
 				return original.call(this, fileType, fileBlob);
 			var file = new File([fileBlob], 'pasted-image', { type: fileType });
 			prepare(file).then(function (prepared) {
+				var map = window.app && window.app.map;
+				var layer = map && map._docLayer;
+				var isWriter = !!(layer && (
+					layer._docType === 'text' ||
+					(layer._documentInfo && /"type"\s*:\s*"text"/.test(String(layer._documentInfo)))
+				));
+				if (isWriter && map && typeof map.fire === 'function' && map.fileInserter) {
+					try { if (typeof map.focus === 'function') map.focus(); } catch (e) {}
+					map.fire('insertgraphic', { file: prepared });
+					return;
+				}
 				return prepared.arrayBuffer().then(function (buffer) {
 					original.call(clip, prepared.type, buffer);
 				});
@@ -5186,6 +5307,255 @@ window.addEventListener('message', function(e) {
 				} catch (e) {}
 			});
 		};
+	}
+	if (document.readyState === 'loading')
+		document.addEventListener('DOMContentLoaded', install);
+	else
+		install();
+})();
+
+// --- IMAGE CLIPBOARD HTML / CF_HTML ROUTING ---------------------------------
+// Windows and Chromium clipboards often wrap a copied image in HTML, e.g.
+// <html><body><!--StartFragment--><img src="..."><!--EndFragment--></body>.
+// Sometimes an image File is supplied alongside that HTML, and sometimes only
+// the HTML/data URL is present. Collabora's isHtmlImage() only recognizes a
+// bare <img> at the start, so the wrapped HTML takes the normal .uno:Paste
+// path and core doc_paste anchors the image as character (inline/selectable
+// with text). Recognize image-only HTML wrappers and route Writer image
+// pastes through FileInserter as well. Internal clipboard metadata and mixed
+// rich HTML/text remain on the original path.
+(function installImageClipboardHtmlRouting() {
+	function isWriterMap(map) {
+		var layer = map && map._docLayer;
+		return !!(layer && (
+			layer._docType === 'text' ||
+			(layer._documentInfo && /"type"\s*:\s*"text"/.test(String(layer._documentInfo)))
+		));
+	}
+
+	function collectImageFiles(dataTransfer) {
+		var out = [];
+		function add(file) {
+			if (!file) return;
+			var type = String(file.type || '');
+			if (!/^image\//i.test(type)) {
+				if (type !== '' || !/\.(png|jpe?g|webp|gif|bmp|tiff?|avif)$/i.test(String(file.name || '')))
+					return;
+				var ext = (String(file.name || '').toLowerCase().match(/\.([^.]+)$/) || [])[1];
+				var mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' :
+					ext === 'webp' ? 'image/webp' :
+					ext === 'gif' ? 'image/gif' :
+					ext === 'bmp' ? 'image/bmp' :
+					ext === 'tif' || ext === 'tiff' ? 'image/tiff' :
+					ext === 'avif' ? 'image/avif' : 'image/png';
+				try {
+					file = new File([file], file.name || 'pasted-image',
+						{ type: mime, lastModified: file.lastModified || Date.now() });
+				} catch (e) {}
+				type = mime;
+			}
+			if (!/^image\//i.test(type)) return;
+			for (var i = 0; i < out.length; i++) {
+				if (out[i] === file) return;
+			}
+			out.push(file);
+		}
+		try {
+			var files = dataTransfer.files;
+			if (files) {
+				for (var i = 0; i < files.length; i++) add(files[i]);
+			}
+		} catch (e) {}
+		if (out.length) return out;
+		try {
+			var items = dataTransfer.items;
+			if (items) {
+				for (var j = 0; j < items.length; j++) {
+					var item = items[j];
+					if (!item || item.kind !== 'file' || !/^image\//i.test(item.type || '')) continue;
+					if (typeof item.getAsFile === 'function') add(item.getAsFile());
+				}
+			}
+		} catch (e) {}
+		return out;
+	}
+
+	function analyzeHtmlImages(htmlText) {
+		if (!htmlText || !String(htmlText).trim())
+			return { empty: true, imageOnly: false, sources: [] };
+		var doc = null;
+		try {
+			doc = new DOMParser().parseFromString(String(htmlText), 'text/html');
+		} catch (e) {
+			return { empty: false, imageOnly: false, sources: [] };
+		}
+		var body = doc && doc.body;
+		if (!body) return { empty: true, imageOnly: false, sources: [] };
+		var sources = [];
+		var nonImage = false;
+		var wrappers = { p: true, div: true, span: true, picture: true, source: true, a: true, br: true };
+		function visit(node) {
+			if (!node) return;
+			if (node.nodeType === 3) {
+				if (String(node.nodeValue || '').replace(/\s+/g, '') !== '') nonImage = true;
+				return;
+			}
+			if (node.nodeType !== 1) return;
+			var tag = String(node.tagName || '').toLowerCase();
+			if (tag === 'img') {
+				var src = node.getAttribute('src');
+				if (src) sources.push(src);
+				return;
+			}
+			if (!wrappers[tag]) {
+				nonImage = true;
+				return;
+			}
+			for (var child = node.firstChild; child; child = child.nextSibling) visit(child);
+		}
+		for (var child = body.firstChild; child; child = child.nextSibling) visit(child);
+		if (nonImage) return { empty: false, imageOnly: false, sources: sources };
+		if (!sources.length) {
+			var hasContent = !!(body.textContent && body.textContent.replace(/\s+/g, '') !== '');
+			return { empty: !hasContent, imageOnly: false, sources: sources };
+		}
+		return { empty: false, imageOnly: true, sources: sources };
+	}
+
+	function sourceToFile(src) {
+		var imageSrc = String(src || '').trim();
+		if (!imageSrc) return Promise.resolve(null);
+		if (/^data:image\//i.test(imageSrc) || /^https?:/i.test(imageSrc) || /^blob:/i.test(imageSrc)) {
+			return fetch(imageSrc, { credentials: 'include' }).then(function (response) {
+				if (!response.ok) throw new Error('HTTP ' + response.status);
+				return response.blob();
+			}).then(function (blob) {
+				if (!blob || !/^image\//i.test(blob.type || '')) throw new Error('Not an image');
+				return new File([blob], 'pasted-image', { type: blob.type || 'image/png', lastModified: Date.now() });
+			});
+		}
+		return Promise.resolve(null);
+	}
+
+	var attempts = 0;
+	function install() {
+		var clip = window.app && window.app.map && window.app.map._clip;
+		if (!clip || typeof clip.dataTransferToDocument !== 'function' ||
+			typeof clip._asyncReadPasteFile !== 'function') {
+			if (++attempts < 240) setTimeout(install, 250);
+			return;
+		}
+		if (clip.__unityImageClipboardRouting) return;
+		clip.__unityImageClipboardRouting = true;
+
+		var originalIsHtmlImage = clip.isHtmlImage;
+		if (typeof originalIsHtmlImage === 'function') {
+			clip.isHtmlImage = function (html) {
+				if (originalIsHtmlImage.call(this, html)) return true;
+				var info = analyzeHtmlImages(html);
+				return !!(info.imageOnly && info.sources.length);
+			};
+		}
+
+		var originalTransfer = clip.dataTransferToDocument;
+		clip.dataTransferToDocument = function (dataTransfer, preferInternal, htmlText, usePasteKeyEvent) {
+			try {
+				var map = this._map || (window.app && window.app.map);
+				if (dataTransfer && isWriterMap(map)) {
+					var meta = '';
+					if (htmlText && typeof this._getMetaOrigin === 'function') {
+						meta = this._getMetaOrigin(htmlText, '<div id="meta-origin" data-coolorigin="');
+					}
+					if (!meta) {
+						var info = analyzeHtmlImages(htmlText);
+						var files = collectImageFiles(dataTransfer);
+						if (files.length && (info.empty || info.imageOnly)) {
+							for (var i = 0; i < files.length; i++) this._asyncReadPasteFile(files[i]);
+							try {
+								if (typeof this._checkAndDisablePasteSpecial === 'function')
+									this._checkAndDisablePasteSpecial();
+							} catch (e) {}
+							return true;
+						}
+						if (!files.length && info.imageOnly && info.sources.length) {
+							var self = this;
+							var originalArgs = arguments;
+							Promise.all(info.sources.map(sourceToFile)).then(function (results) {
+								var images = results.filter(function (file) { return !!file; });
+								if (!images.length) throw new Error('No pasteable image source');
+								for (var i = 0; i < images.length; i++) self._asyncReadPasteFile(images[i]);
+								try {
+									if (typeof self._checkAndDisablePasteSpecial === 'function')
+										self._checkAndDisablePasteSpecial();
+								} catch (e) {}
+							}).catch(function () {
+								originalTransfer.apply(self, originalArgs);
+							});
+							return true;
+						}
+					}
+				}
+			} catch (e) {}
+			return originalTransfer.apply(this, arguments);
+		};
+
+		// Windows desktop app (CODA/WebView): document.onpaste normally posts
+		// 'uno .uno:Paste' straight to the native clipboard provider. If the
+		// WebView exposes an image clipboard, route image-only pastes through
+		// the same FileInserter path; other content keeps native handling.
+		var originalOnPaste = document.onpaste;
+		if (typeof originalOnPaste === 'function' && !document.__unityImageOnPasteHooked) {
+			document.__unityImageOnPasteHooked = true;
+			document.onpaste = function (ev) {
+				try {
+					if (window.ThisIsTheWindowsApp && ev && ev.clipboardData) {
+						var map = window.app && window.app.map;
+						if (isWriterMap(map)) {
+							var htmlText = '';
+							try { htmlText = ev.clipboardData.getData('text/html') || ''; } catch (e) {}
+							var meta = htmlText && typeof clip._getMetaOrigin === 'function'
+								? clip._getMetaOrigin(htmlText, '<div id="meta-origin" data-coolorigin="') : '';
+							if (!meta) {
+								var info = analyzeHtmlImages(htmlText);
+								var files = collectImageFiles(ev.clipboardData);
+								if ((files.length && (info.empty || info.imageOnly)) ||
+									(!files.length && info.imageOnly && info.sources.length)) {
+									return clip.paste(ev);
+								}
+							}
+						}
+					}
+				} catch (e) {}
+				return originalOnPaste.apply(this, arguments);
+			};
+		}
+
+		// Toolbar / navigator.clipboard.read path: if an image-only CF_HTML
+		// item also exposes image/png, prefer that image path.
+		var originalGetType = clip._navigatorClipboardGetTypeCallback;
+		if (typeof originalGetType === 'function') {
+			clip._navigatorClipboardGetTypeCallback = function (clipboardContent, blob, type) {
+				try {
+					var map = this._map || (window.app && window.app.map);
+					if (type === 'text/html' && clipboardContent &&
+						Array.isArray(clipboardContent.types) &&
+						clipboardContent.types.indexOf('image/png') !== -1 &&
+						isWriterMap(map) && blob && typeof blob.text === 'function') {
+						var clip = this;
+						return blob.text().then(function (html) {
+							var info = analyzeHtmlImages(html);
+							if (info.imageOnly && info.sources.length) {
+								return clipboardContent.getType('image/png').then(function (imgBlob) {
+									return originalGetType.call(clip, clipboardContent, imgBlob, 'image/png');
+								});
+							}
+							return originalGetType.call(clip, clipboardContent, blob, type);
+						});
+					}
+				} catch (e) {}
+				return originalGetType.apply(this, arguments);
+			};
+		}
 	}
 	if (document.readyState === 'loading')
 		document.addEventListener('DOMContentLoaded', install);
@@ -5226,4 +5596,303 @@ window.addEventListener('message', function(e) {
 		};
 	}
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install); else install();
+})();
+/* Unity Office: apply the clicked font row by its name, not by its native
+ * position. Recent Fonts are prepended to the native dropdown, so the native
+ * click handler resolves the pre-shift index and applies a different font.
+ * This capture handler runs first and applies the row's own text. */
+(function () {
+  function chooseFont(entry) {
+    var font = (entry && entry.textContent ? entry.textContent : '').trim();
+    if (!font) return;
+    try {
+      var map = window.app && window.app.map;
+      if (map && map.applyFont) map.applyFont(font);
+    } catch (e) {}
+    try {
+      if (window.JSDialog) window.JSDialog.CloseDropdown('fontnamecombobox');
+    } catch (e) {}
+    window.setTimeout(function () {
+      try {
+        var activeMap = window.app && window.app.map;
+        if (activeMap && activeMap.focus) activeMap.focus();
+      } catch (e) {}
+    }, 0);
+  }
+
+  function entryFrom(event) {
+    var target = event.target;
+    return target && target.closest ? target.closest('.ui-combobox-entry') : null;
+  }
+
+  function bindGrid(grid) {
+    if (!grid || grid._unityFontGridBound) return;
+    grid._unityFontGridBound = true;
+    grid.addEventListener('click', function (event) {
+      var entry = entryFrom(event);
+      if (!entry) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      chooseFont(entry);
+    }, true);
+    grid.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      var entry = entryFrom(event);
+      if (!entry) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      chooseFont(entry);
+    }, true);
+  }
+
+  function scan() {
+    var grids = document.querySelectorAll('[id="fontnamecombobox-entries"]');
+    for (var i = 0; i < grids.length; i++) bindGrid(grids[i]);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scan);
+  } else {
+    scan();
+  }
+  try {
+    new MutationObserver(scan).observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  } catch (e) {}
+})();
+/* Unity Office: Bookmark dialog polish.
+ * The native dialog leaves the default name unselected, so typing appends to
+ * "Bookmark 1" instead of replacing it. Select the name when the dialog opens
+ * and after refocus. Also make Close deterministic: if the server-side Close
+ * handler leaves the dialog on screen, close it via the title-bar button. */
+(function () {
+  function isBookmarkDialog(dialog) {
+    var text = (dialog.textContent || '').replace(/\s+/g, ' ').trim();
+    return text.indexOf('Bookmark') === 0 &&
+      text.indexOf('Name:') !== -1 &&
+      text.indexOf('Bookmarks:') !== -1;
+  }
+
+  function selectName(dialog) {
+    var input = dialog.querySelector('input[type="text"], input:not([type])');
+    if (!input) return false;
+    try {
+      if (document.activeElement !== input) input.focus();
+      input.select();
+      input.setSelectionRange(0, input.value.length);
+    } catch (e) {}
+    if (!input._unityBookmarkSelectBound) {
+      input._unityBookmarkSelectBound = true;
+      input.addEventListener('focus', function () {
+        try {
+          input.select();
+          input.setSelectionRange(0, input.value.length);
+        } catch (e) {}
+      });
+    }
+    return true;
+  }
+
+  function bindClose(dialog) {
+    if (dialog._unityBookmarkCloseBound) return;
+    var buttons = dialog.querySelectorAll('button, .ui-pushbutton');
+    for (var i = 0; i < buttons.length; i++) {
+      var button = buttons[i];
+      if ((button.textContent || '').trim() !== 'Close') continue;
+      dialog._unityBookmarkCloseBound = true;
+      button.addEventListener('click', function () {
+        window.setTimeout(function () {
+          if (!dialog.isConnected) return;
+          var x = dialog.querySelector(
+            'button[aria-label="Close dialog"], .ui-dialog-titlebar-close, [aria-label="Close dialog"]'
+          );
+          if (x) {
+            try { x.click(); } catch (e) {}
+          }
+        }, 300);
+      }, true);
+      break;
+    }
+  }
+
+  function fixDialog(dialog) {
+    if (!dialog || !isBookmarkDialog(dialog)) return;
+    if (!selectName(dialog)) return;
+    bindClose(dialog);
+    dialog._unityBookmarkFixed = true;
+  }
+
+  function scan() {
+    var nodes = document.querySelectorAll(
+      '.jsdialog, .ui-dialog, [role="dialog"]'
+    );
+    for (var i = 0; i < nodes.length; i++) {
+      var dialog = nodes[i];
+      if (dialog._unityBookmarkFixed) continue;
+      fixDialog(dialog);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scan);
+  } else {
+    scan();
+  }
+  try {
+    new MutationObserver(scan).observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  } catch (e) {}
+})();
+
+// --- SLIDE TRANSITION DURATION ----------------------------------------------
+// The notebookbar Transition tab is a client-side mirror of the core Slide
+// Transition sidebar. Its Duration spinfield sends a dialog event for the
+// notebookbar window, which the core transition pane does not handle, so the
+// slide keeps its old duration. Bridge the value to the core sidebar control;
+// it is created by opening the Slide Transition deck once per editor session.
+(function () {
+  var SIDEBAR_INPUT = 'input[id^="transition_duration"][id$="-input"]:not(#transition_duration-input)';
+  var initializing = false;
+  var ready = false;
+
+  function durationInput() {
+    return document.querySelector(SIDEBAR_INPUT);
+  }
+
+  function sidebarVisible() {
+    try {
+      var sidebar = window.app && window.app.map && window.app.map.sidebar;
+      if (sidebar && typeof sidebar.isVisible === 'function') return sidebar.isVisible();
+    } catch (e) {}
+    var wrapper = document.getElementById('sidebar-dock-wrapper');
+    if (!wrapper) return false;
+    return window.getComputedStyle(wrapper).display !== 'none' &&
+      wrapper.getBoundingClientRect().width > 0;
+  }
+
+  function openSidebar() {
+    try {
+      window.app.map.sendUnoCommand('.uno:SidebarDeck.PropertyDeck');
+      return;
+    } catch (e) {}
+    try {
+      var sidebar = window.app && window.app.map && window.app.map.sidebar;
+      if (sidebar && typeof sidebar.showSidebar === 'function') {
+        sidebar.showSidebar();
+        return;
+      }
+    } catch (e) {}
+    try { window.app.map.sendUnoCommand('.uno:Sidebar'); } catch (e) {}
+  }
+
+  function closeSidebar() {
+    try {
+      var sidebar = window.app && window.app.map && window.app.map.sidebar;
+      if (sidebar && typeof sidebar.closeSidebar === 'function') {
+        sidebar.closeSidebar();
+        return;
+      }
+    } catch (e) {}
+    try { window.app.map.sendUnoCommand('.uno:Sidebar'); } catch (e) {}
+  }
+
+  function applyDuration(value) {
+    var input = durationInput();
+    if (!input) return false;
+    var control = input.id.replace(/-input$/, '');
+    var data = String(value);
+    try {
+      window.app.socket.sendMessage('dialogevent -1 ' + JSON.stringify({
+        id: control, cmd: 'change', data: data, type: 'spinfield'
+      }));
+      window.app.socket.sendMessage('dialogevent -1 ' + JSON.stringify({
+        id: control, cmd: 'value', data: data, type: 'spinfield'
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function initialize(value) {
+    if (initializing) return;
+    initializing = true;
+    var wasVisible = sidebarVisible();
+    var hadDeck = null;
+    try {
+      hadDeck = window.app.map.sidebar && window.app.map.sidebar.deckState
+        ? window.app.map.sidebar.deckState.activeDeckId : null;
+    } catch (e) {}
+    var opened = false;
+    var switched = false;
+    var attempts = 0;
+
+    if (!wasVisible || !hadDeck) {
+      try {
+        openSidebar();
+        opened = true;
+      } catch (e) {}
+    }
+
+    var timer = window.setInterval(function () {
+      attempts++;
+      var input = durationInput();
+
+      if (!switched && (wasVisible || sidebarVisible())) {
+        try { window.app.map.sendUnoCommand('.uno:SlideChangeWindow'); } catch (e) {}
+        switched = true;
+      }
+
+      if (input) {
+        window.clearInterval(timer);
+        window.setTimeout(function () {
+          if (applyDuration(value)) ready = true;
+        }, 120);
+        if (opened) {
+          window.setTimeout(function () {
+            try { closeSidebar(); } catch (e) {}
+            initializing = false;
+          }, 600);
+        } else {
+          initializing = false;
+        }
+      } else if (attempts > 40) {
+        window.clearInterval(timer);
+        if (opened) {
+          try { closeSidebar(); } catch (e) {}
+        }
+        initializing = false;
+      }
+    }, 100);
+  }
+
+  function change(value) {
+    var number = parseFloat(value);
+    if (!isFinite(number) || number < 0) return;
+    if (ready && durationInput()) {
+      applyDuration(number);
+    } else {
+      initialize(number);
+    }
+  }
+
+  document.addEventListener('input', function (event) {
+    var target = event.target;
+    if (!target || target.id !== 'transition_duration-input') return;
+    window.clearTimeout(window.__unityTransitionDurationTimer);
+    window.__unityTransitionDurationTimer = window.setTimeout(function () {
+      change(target.value);
+    }, 300);
+  }, true);
+
+  document.addEventListener('change', function (event) {
+    var target = event.target;
+    if (!target || target.id !== 'transition_duration-input') return;
+    window.clearTimeout(window.__unityTransitionDurationTimer);
+    change(target.value);
+  }, true);
 })();
