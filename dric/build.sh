@@ -152,8 +152,9 @@ s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION
 s = s.replace(js, recovery + '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261217-tokenroom"></script>')
 cool.write_text(s)
 PY
-  mkdir -p "$DIST/images"
+  mkdir -p "$DIST/images" "$DIST/branding-assets/images"
   cp -a "$ROOT/dric/branding/images/." "$DIST/images/"
+  cp -a "$ROOT/dric/branding/images/." "$DIST/branding-assets/images/"
   if [ -f "$ROOT/dric/branding/favicon.ico" ]; then
     cp "$ROOT/dric/branding/favicon.ico" "$DIST/favicon.ico"
     cp "$ROOT/dric/branding/favicon.ico" "$INSTDIR/usr/share/coolwsd/favicon.ico"
