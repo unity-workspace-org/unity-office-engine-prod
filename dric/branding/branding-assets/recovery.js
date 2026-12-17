@@ -15,7 +15,7 @@
 
 	window.__UNITY_RECOVERY_ACTIVE = true;
 
-	var VERSION = '20261215-lockreload2';
+	var VERSION = '20261217-tokenroom';
 	var RECOVERY_KEY = 'unity_editor_recovery_at_v2';
 	var COUNT_KEY = 'unity_editor_recovery_count_v2';
 	var MAX_ATTEMPTS = 2;
@@ -25,6 +25,55 @@
 	var STYLE_ID = 'unity-reconnect-style';
 	var STRAIGHTEN_ID = 'unity-straighten-image';
 	var IMAGE_STYLE_ID = 'unity-image-guard-style';
+
+	var SCRIPT_SRC = '';
+	try {
+		if (document.currentScript && document.currentScript.src) SCRIPT_SRC = document.currentScript.src;
+	} catch (e) {}
+	if (!SCRIPT_SRC) {
+		try {
+			var scriptEls = document.getElementsByTagName('script');
+			for (var si = scriptEls.length - 1; si >= 0; si--) {
+				if (scriptEls[si].src && /recovery\.js(?:[?#]|$)/.test(scriptEls[si].src)) {
+					SCRIPT_SRC = scriptEls[si].src;
+					break;
+				}
+			}
+		} catch (e) {}
+	}
+	var lastShellCheckAt = 0;
+	var shellReloading = false;
+
+	// Older tabs stay open for days and keep the recovery script they loaded
+	// at open time. Re-check the served script version after deploys so a tab
+	// running a fixed older script cannot keep showing the stale reconnect
+	// fallback forever. This only runs in versions that include the check;
+	// tabs older than this still need one manual reload/close.
+	function checkShellVersion(force) {
+		if (shellReloading || !SCRIPT_SRC || typeof fetch !== 'function') return;
+		var now = Date.now();
+		var minGap = force ? 30000 : 180000;
+		if (now - lastShellCheckAt < minGap) return;
+		lastShellCheckAt = now;
+		try {
+			var probe = new URL(SCRIPT_SRC, window.location.href);
+			probe.searchParams.set('_unity_shell_check', String(now));
+			fetch(probe.toString(), { cache: 'no-store', credentials: 'same-origin' })
+				.then(function (res) { return res && res.ok ? res.text() : ''; })
+				.then(function (text) {
+					if (!text) return;
+					var match = /var\s+VERSION\s*=\s*['"]([^'"]+)['"]/.exec(text);
+					if (match && match[1] && match[1] !== VERSION) {
+						shellReloading = true;
+						try {
+							sessionStorage.setItem('unity_editor_shell_reload', match[1]);
+						} catch (e) {}
+						window.location.reload();
+					}
+				})
+				.catch(function () {});
+		} catch (e) {}
+	}
 
 	var params = null;
 	try { params = new URLSearchParams(window.location.search); } catch (e) {}
@@ -609,6 +658,15 @@
 	}
 
 	installLockDialogObserver();
+
+	window.setInterval(function () {
+		if (!document.hidden) checkShellVersion(false);
+	}, 180000);
+	document.addEventListener('visibilitychange', function () {
+		if (!document.hidden) checkShellVersion(true);
+	});
+	window.addEventListener('focus', function () { checkShellVersion(true); });
+	window.addEventListener('pageshow', function () { checkShellVersion(true); });
 
 	// A successful editor session should not leave a stale attempt count that
 	// makes a later, unrelated blip exhaust the retry budget.

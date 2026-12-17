@@ -55,8 +55,8 @@
    <link rel="localizations" href="/browser/10074b1a89/l10n/uno-localizations.json" type="application/vnd.oftn.l10n+json"/>
 
 <script src="/browser/10074b1a89/qrcode-1.4.4.min.js"></script>
-<script src="/browser/10074b1a89/branding-assets/recovery.js?v=20261215-lockreload2"></script>
-<script src="/browser/10074b1a89/branding.js?v=20261216-room4"></script>
+<script src="/browser/10074b1a89/branding-assets/recovery.js?v=20261217-tokenroom"></script>
+<script src="/browser/10074b1a89/branding.js?v=20261217-tokenroom"></script>
 <script src="/browser/10074b1a89/branding-assets/image-manipulator.js?v=20261212-frameoverlay2"></script>
 <script>
 // The cached -5 overlay predates the id-query fallback. Direct mode rewrites
@@ -411,15 +411,21 @@ window.unityDirectSaveAs = function () {
         accessTokenParam = accessTokenString;
         inner = new URLSearchParams(accessTokenString);
         currentToken = inner.get('token') || '';
-        window.app.socket.sendMessage('resetaccesstoken ' + accessTokenString + ' ' + (ttl || 0));
+        // Engine Authorization expects the raw access_token; metadata is
+        // already carried as top-level parameters (see branding.js WS rewrite).
+        var rawToken = currentToken || accessTokenString;
+        window.app.socket.sendMessage('resetaccesstoken ' + rawToken + ' ' + (ttl || 0));
         try {
             var opts = window.app.map && window.app.map.options;
             if (opts && opts.doc) {
                 var docUrl = new URL(opts.doc);
-                docUrl.searchParams.set('access_token', accessTokenString);
+                docUrl.searchParams.set('access_token', rawToken);
                 opts.doc = docUrl.toString();
             }
-            if (opts && opts.docParams) opts.docParams.access_token_ttl = String(ttl || 0);
+            if (opts && opts.docParams) {
+                opts.docParams.access_token = rawToken;
+                opts.docParams.access_token_ttl = String(ttl || 0);
+            }
         } catch (e) {}
     }
 

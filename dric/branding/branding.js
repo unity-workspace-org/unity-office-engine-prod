@@ -738,6 +738,16 @@
 // WebSocket upgrade unless the URL carries a top-level WOPI access_token, so
 // the editor loops on close code 1006. Keep the editor socket on the page
 // origin (the ingress routes /cool to the engine) and forward the token.
+//
+// Also normalize the Unity scoped token URL contract before it reaches
+// coolwsd: put the raw scoped JWT in the top-level access_token parameter,
+// copy metadata (webdavPath/title/permission/user fields) to top-level query
+// parameters, and remove access_token from WOPISrc. Collabora's DocumentBroker
+// appends the top-level parameters to WOPISrc and only replaces a single
+// access_token query parameter when a new session joins. Embedding the
+// extra-parameters string inside WOPISrc made access_token decode empty and
+// left a stale expanded token=... in the shared broker URI, so a read-only
+// first session could make a later edit session lock with the old view token.
 (function installSameOriginWebSocket() {
 	var Native = window.WebSocket;
 	if (!Native)
@@ -747,7 +757,7 @@
 		try {
 			var u = new URL(url, window.location.href);
 			var t = u.searchParams.get('access_token');
-			if (t)
+			if (t && t.indexOf('ey') === 0)
 				return t;
 			var src = u.searchParams.get('WOPISrc') || '';
 			for (var i = 0; i < 3; i++) {
@@ -761,16 +771,99 @@
 		return '';
 	}
 
+	function metadataFrom(extraString) {
+		var out = {};
+		if (!extraString || extraString.indexOf('ey') === 0)
+			return out;
+		try {
+			var extra = new URLSearchParams(extraString);
+			extra.forEach(function (value, key) {
+				if (key === 'token' || key === 'access_token')
+					return;
+				out[key] = value;
+			});
+		} catch (e) {}
+		return out;
+	}
+
 	function rewrite(raw) {
 		try {
 			if (typeof raw !== 'string' || raw.indexOf('/cool/') < 0)
 				return raw;
 			var u = new URL(raw, window.location.href);
-			if (!u.searchParams.get('WOPISrc'))
+			var wopiSrc = u.searchParams.get('WOPISrc');
+			if (!wopiSrc)
 				return raw;
-			var token = tokenFrom(raw);
-			if (token && !u.searchParams.get('access_token'))
-				u.searchParams.set('access_token', token);
+
+			var srcUrl = null;
+			try { srcUrl = new URL(wopiSrc, window.location.href); } catch (e) {}
+			var srcAccess = srcUrl ? (srcUrl.searchParams.get('access_token') || '') : '';
+			var topAccess = u.searchParams.get('access_token') || '';
+
+			// Find the raw scoped JWT and its Unity metadata payload. The
+			// top-level access_token wins after a token refresh; otherwise the
+			// legacy URL carries <extra params> with token=<JWT>.
+			var jwt = '';
+			var metadataSource = '';
+			if (topAccess.indexOf('ey') === 0) {
+				jwt = topAccess;
+				metadataSource = srcAccess;
+			} else if (topAccess) {
+				metadataSource = topAccess;
+			} else if (srcAccess) {
+				metadataSource = srcAccess;
+			}
+			var meta = metadataFrom(metadataSource);
+			if (!jwt) {
+				if (topAccess && topAccess.indexOf('ey') === 0) jwt = topAccess;
+				if (!jwt && meta.token && meta.token.indexOf('ey') === 0) jwt = meta.token;
+				if (!jwt && srcAccess.indexOf('ey') === 0) jwt = srcAccess;
+				if (!jwt) {
+					var m = /[?&]token=([^&#]+)/.exec(metadataSource || '');
+					if (m) {
+						try { jwt = decodeURIComponent(m[1]); } catch (e) { jwt = m[1]; }
+					}
+				}
+			}
+			if (!jwt && !metadataSource) {
+				var fallback = tokenFrom(raw);
+				if (fallback && fallback.indexOf('ey') === 0) jwt = fallback;
+			}
+
+			if (jwt && jwt.indexOf('ey') === 0) {
+				u.searchParams.set('access_token', jwt);
+				var keys = ['user_name', 'user_color', 'user_id', 'user_avatar',
+					'webdavPath', 'title', 'name', 'permission', 'lang', 'app', 'theme',
+					'no_auth_header'];
+				for (var i = 0; i < keys.length; i++) {
+					var key = keys[i];
+					if (Object.prototype.hasOwnProperty.call(meta, key) && meta[key] !== '')
+						u.searchParams.set(key, meta[key]);
+				}
+				// Keep any additional Unity metadata parameters, but never copy
+				// token=<JWT> or access_token=<extra> as separate query params:
+				// Go prefers token= over access_token= and a stale token= would
+				// survive token rotation.
+				for (var mk in meta) {
+					if (!Object.prototype.hasOwnProperty.call(meta, mk))
+						continue;
+					if (mk === 'token' || mk === 'access_token' || keys.indexOf(mk) !== -1)
+						continue;
+					if (!u.searchParams.has(mk))
+						u.searchParams.set(mk, meta[mk]);
+				}
+				u.searchParams.delete('token');
+				if (srcUrl) {
+					srcUrl.searchParams.delete('access_token');
+					srcUrl.searchParams.delete('token');
+					u.searchParams.set('WOPISrc', srcUrl.toString());
+				}
+			} else {
+				var token = tokenFrom(raw);
+				if (token && !u.searchParams.get('access_token'))
+					u.searchParams.set('access_token', token);
+			}
+
 			if (u.host !== window.location.host) {
 				u.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 				u.host = window.location.host;
