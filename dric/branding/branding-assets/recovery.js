@@ -215,6 +215,14 @@
 		return '';
 	}
 
+	function notifyParent(message) {
+		try {
+			if (window.parent && window.parent !== window) {
+				window.parent.postMessage({ type: 'unity-editor-error', message: String(message || '') }, '*');
+			}
+		} catch (e) {}
+	}
+
 	function ensureStyles() {
 		if (document.getElementById(STYLE_ID)) return;
 		var style = document.createElement('style');
@@ -435,7 +443,10 @@
 			var el = candidates[j];
 			if (!el || !el.isConnected) continue;
 			var text = String(el.textContent || '').trim();
-			if (!/could not be locked|opened in read-only mode/i.test(text)) continue;
+			var isLock = /could not be locked|opened in read-only mode/i.test(text);
+			var isStorage = /unauthori[sz]ed wopi host|failed to read document|drive session expired/i.test(text);
+			var isConnect = /we cannot connect to your document|failed to establish socket connection|server has been disconnected/i.test(text);
+			if (!isLock && !isStorage && !isConnect) continue;
 			var modal =
 				el.closest('.jsdialog-window') ||
 				el.closest('.jsdialog-overlay') ||
@@ -450,7 +461,12 @@
 			if (modal && modal.isConnected) {
 				try { modal.remove(); } catch (e) {}
 			}
-			recover('lock');
+			if (isLock) {
+				recover('lock');
+			} else {
+				notifyParent(text);
+				recover(isStorage ? 'storage' : 'connect');
+			}
 			return true;
 		}
 		return false;
@@ -467,6 +483,11 @@
 			var observer = new MutationObserver(function (mutations) {
 				for (var i = 0; i < mutations.length; i++) {
 					var mutation = mutations[i];
+					if (mutation.type === 'characterData') {
+						var parentEl = mutation.target && mutation.target.parentElement;
+						if (parentEl && lockDialogInNode(parentEl)) return;
+						continue;
+					}
 					if (mutation.type !== 'childList' || !mutation.addedNodes) continue;
 					for (var j = 0; j < mutation.addedNodes.length; j++) {
 						if (lockDialogInNode(mutation.addedNodes[j])) return;
@@ -474,7 +495,7 @@
 				}
 			});
 			var startObserving = function () {
-				if (document.body) observer.observe(document.body, { childList: true, subtree: true });
+				if (document.body) observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 			};
 			if (document.body) startObserving();
 			else document.addEventListener('DOMContentLoaded', startObserving);
@@ -484,8 +505,8 @@
 		var pollTimer = window.setInterval(function () {
 			polls++;
 			if (!document.hidden) lockDialogInNode(document.body);
-			if (polls >= 300) window.clearInterval(pollTimer);
-		}, 2000);
+			if (polls >= 600) window.clearInterval(pollTimer);
+		}, 500);
 	}
 
 	function ensureImageStyles() {
