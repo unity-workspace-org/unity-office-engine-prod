@@ -108,11 +108,11 @@
 	function isReadOnlyPermission() {
 		return permission === 'readonly' || permission === 'view' || permission === 'read';
 	}
-	function buildEditUrl() {
+	function buildPermissionUrl(nextPermission) {
 		try {
 			if (unityClean && unityClean.charAt(0) === '/' && unityClean.indexOf('//') !== 0) {
 				var clean = new URL(unityClean, portalOrigin);
-				clean.searchParams.set('permission', 'edit');
+				clean.searchParams.set('permission', nextPermission);
 				clean.searchParams.delete('readonly');
 				clean.searchParams.delete('isReadOnly');
 				return clean.toString();
@@ -121,7 +121,7 @@
 			if (reopenRaw) {
 				var reopen = new URL(reopenRaw, window.location.href);
 				if (reopen.origin === portalOrigin) {
-					reopen.searchParams.set('permission', 'edit');
+					reopen.searchParams.set('permission', nextPermission);
 					reopen.searchParams.delete('readonly');
 					reopen.searchParams.delete('isReadOnly');
 					return reopen.toString();
@@ -132,7 +132,7 @@
 			open.searchParams.set('id', fileId);
 			if (title) open.searchParams.set('title', title);
 			if (webdavPath) open.searchParams.set('webdavPath', webdavPath);
-			open.searchParams.set('permission', 'edit');
+			open.searchParams.set('permission', nextPermission);
 			open.searchParams.set('shared', 'true');
 			return open.toString();
 		} catch (e) {
@@ -143,7 +143,6 @@
 	var modal = null;
 	var modalMode = '';
 	var modalEls = null;
-	var copying = false;
 	var seenOwnerTrashed = markerGet();
 	var hadOwnerTrash = false;
 	var inFlight = false;
@@ -197,7 +196,6 @@
 				'<div id="unity-owner-trash-error" role="alert"></div>' +
 				'<div id="unity-owner-trash-footer">' +
 					'<button type="button" id="unity-owner-trash-home" class="unity-owner-trash-btn"></button>' +
-					'<button type="button" id="unity-owner-trash-copy" class="unity-owner-trash-btn"></button>' +
 				'</div>' +
 			'</div>';
 		(document.body || document.documentElement).appendChild(overlay);
@@ -207,13 +205,10 @@
 			desc: overlay.querySelector('#unity-owner-trash-desc'),
 			file: overlay.querySelector('#unity-owner-trash-file'),
 			error: overlay.querySelector('#unity-owner-trash-error'),
-			home: overlay.querySelector('#unity-owner-trash-home'),
-			copy: overlay.querySelector('#unity-owner-trash-copy')
+			home: overlay.querySelector('#unity-owner-trash-home')
 		};
 		modalEls.home.textContent = 'Go to home screen';
-		modalEls.copy.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg><span>Make a copy</span>';
 		modalEls.home.addEventListener('click', function () { navigate('/'); });
-		modalEls.copy.addEventListener('click', makeCopy);
 		overlay.addEventListener('click', function (e) { e.stopPropagation(); });
 		overlay.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
 		document.addEventListener('keydown', function (e) {
@@ -230,18 +225,6 @@
 		modalEls.error.textContent = message || '';
 		modalEls.error.style.display = message ? 'block' : 'none';
 	}
-	function setCopying(value) {
-		copying = value;
-		if (!modalEls) return;
-		modalEls.copy.disabled = value;
-		modalEls.home.disabled = value;
-		if (value) {
-			modalEls.copy.innerHTML = '<span class="unity-owner-trash-spin" aria-hidden="true"></span><span>Making a copy…</span>';
-		} else {
-			modalEls.copy.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg><span>Make a copy</span>';
-		}
-	}
-
 	function showModal(mode) {
 		if (!document.body) return;
 		createModal();
@@ -250,12 +233,10 @@
 		var ownerTrash = mode === 'owner-trashed';
 		modalEls.title.textContent = ownerTrash ? "File is in owner's trash" : 'Access removed';
 		modalEls.desc.textContent = ownerTrash
-			? 'You will soon permanently lose access to this file. For continued access, please make a copy.'
+			? 'You will soon permanently lose access to this file.'
 			: 'Your access to this file was removed by its owner. Previously saved copies remain available in your personal space.';
 		modalEls.file.textContent = title || '';
-		modalEls.copy.style.display = ownerTrash ? 'inline-flex' : 'none';
 		setError('');
-		setCopying(false);
 		modal.classList.add('unity-show');
 	}
 
@@ -263,61 +244,6 @@
 		if (!modal) return;
 		modal.classList.remove('unity-show');
 		modalMode = '';
-	}
-
-	function makeCopy() {
-		if (copying) return;
-		setCopying(true);
-		setError('');
-		var readParams = new URLSearchParams();
-		readParams.set('copy', '1');
-		if (title) readParams.set('title', title);
-		if (webdavPath) readParams.set('webdavPath', webdavPath);
-		var contentsUrl = apiUrl('/api/wopi/files/' + encodeURIComponent(fileId) + '/contents?' + readParams.toString());
-		fetch(contentsUrl, { credentials: 'include', cache: 'no-store' })
-			.then(function (res) {
-				if (!res.ok) throw new Error('Could not read the original document');
-				return res.blob();
-			})
-			.then(function (blob) {
-				if (!blob || !blob.size) throw new Error('The original document is empty');
-				var cleanTitle = String(title || 'Document').trim();
-				var copyName = cleanTitle.indexOf('.') !== -1
-					? cleanTitle.replace(/(\.[^.]+)$/, ' (Copy)$1')
-					: cleanTitle + ' (Copy)';
-				var form = new FormData();
-				form.append('file', blob, copyName);
-				form.append('name', copyName);
-				form.append('contentType', blob.type || 'application/octet-stream');
-				return fetch(apiUrl('/api/documents'), {
-					method: 'POST',
-					credentials: 'include',
-					body: form
-				}).then(function (createRes) {
-					return createRes.json().catch(function () { return {}; }).then(function (saved) {
-						if (!createRes.ok || !saved || !saved.fileId) {
-							throw new Error((saved && saved.error) || 'Could not create the copy in Drive');
-						}
-						return saved;
-					});
-				});
-			})
-			.then(function (saved) {
-				var dest = '';
-				if (saved.url) {
-					try { dest = new URL(saved.url, portalOrigin).toString(); }
-					catch (e) { dest = saved.url; }
-				}
-				if (!dest) {
-					var copyTitle = saved.name || (String(title || 'Document').replace(/(\.[^.]+)$/, ' (Copy)$1'));
-					dest = apiUrl('/word?id=' + encodeURIComponent(saved.fileId) + '&title=' + encodeURIComponent(copyTitle) + '&storage=udrive');
-				}
-				window.location.href = dest;
-			})
-			.catch(function (err) {
-				setError(err && err.message ? String(err.message) : 'Failed to make a copy');
-				setCopying(false);
-			});
 	}
 
 	function check() {
@@ -360,13 +286,22 @@
 				seenOwnerTrashed = false;
 				if (data.resolved === true) markerSet(false);
 				hadOwnerTrash = false;
-				if (data.resolved === true && data.canWrite === true && wasTrashed) {
-					var target = buildEditUrl();
-					if (target) {
-						try {
-							window.location.replace(target);
-							return;
-						} catch (e) {}
+				if (data.resolved === true) {
+					var canWrite = data.canWrite === true;
+					var nextPermission = '';
+					if (canWrite && (wasTrashed || isReadOnlyPermission())) {
+						nextPermission = 'edit';
+					} else if (!canWrite && !isReadOnlyPermission()) {
+						nextPermission = 'readonly';
+					}
+					if (nextPermission) {
+						var target = buildPermissionUrl(nextPermission);
+						if (target) {
+							try {
+								window.location.replace(target);
+								return;
+							} catch (e) {}
+						}
 					}
 				}
 			})

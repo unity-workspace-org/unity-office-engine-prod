@@ -149,7 +149,7 @@ js = '<!--%BRANDING_JS%-->'
 if css not in s or js not in s:
     raise SystemExit('branding placeholders missing from cool.html')
 recovery = '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding-assets/recovery.js?v=20261217-tokenroom"></script>'
-owner_trash = '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding-assets/owner-trash-direct.js?v=20261222-theme1"></script>'
+owner_trash = '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding-assets/owner-trash-direct.js?v=20261223-perm1"></script>'
 s = s.replace(css, '<link rel="stylesheet" href="%SERVICE_ROOT%/browser/%VERSION%/branding.css?v=20261130-icons3" />')
 s = s.replace(js, recovery + '<script src="%SERVICE_ROOT%/browser/%VERSION%/branding.js?v=20261217-tokenroom"></script>' + owner_trash)
 cool.write_text(s)
