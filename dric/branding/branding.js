@@ -5991,3 +5991,140 @@ window.addEventListener('message', function(e) {
     change(target.value);
   }, true);
 })();
+
+/* Sparkline dialog bridge fix: core tracks the active RefEdit through focus
+ * events which are not forwarded from the browser for regular dialogs. Track
+ * the focused range field and range-picker buttons explicitly, and make sure a
+ * blank range is not treated as the default A1 range by the core dialog. */
+(function () {
+  if (window.__unitySparklineDialogFix) return;
+  window.__unitySparklineDialogFix = true;
+
+  function sendDialogEvent(dialogId, payload) {
+    try {
+      if (!dialogId || !window.app || !app.socket || typeof app.socket.sendMessage !== 'function') return;
+      app.socket.sendMessage('dialogevent ' + dialogId + ' ' + JSON.stringify(payload));
+    } catch (e) {}
+  }
+
+  function dialogWindow(el) {
+    return el && el.closest ? el.closest('.jsdialog-window') : null;
+  }
+
+  function isSparklineDialog(win) {
+    return !!(win && win.querySelector('#edInputRange') && win.querySelector('#edOutputRange'));
+  }
+
+  function focusRangeEdit(editId) {
+    var container = document.getElementById(editId);
+    var win = dialogWindow(container);
+    if (!win || !win.id) return;
+    sendDialogEvent(win.id, { id: editId, cmd: 'grab_focus', data: '', type: 'edit' });
+  }
+
+  function sendRangeText(editId, value) {
+    var container = document.getElementById(editId);
+    var win = dialogWindow(container);
+    if (!win || !win.id) return;
+    sendDialogEvent(win.id, { id: editId, cmd: 'change', data: value, type: 'edit' });
+  }
+
+  function syncOkButton(win) {
+    var input = win.querySelector('#edInputRange-input');
+    var output = win.querySelector('#edOutputRange-input');
+    var ok = win.querySelector('#ok-button');
+    if (!input || !output || !ok) return;
+    var ready = input.value.trim().length > 0 && output.value.trim().length > 0;
+    if (!ready) {
+      if (!ok.disabled) ok.disabled = true;
+      if (ok.getAttribute('aria-disabled') !== 'true') ok.setAttribute('aria-disabled', 'true');
+    }
+  }
+
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT') return;
+    var container = t.closest ? t.closest('.ui-edit-container') : null;
+    if (!container) return;
+    if (container.id !== 'edInputRange' && container.id !== 'edOutputRange') return;
+    var win = dialogWindow(container);
+    if (!isSparklineDialog(win)) return;
+    sendDialogEvent(win.id, { id: container.id, cmd: 'grab_focus', data: '', type: 'edit' });
+  }, true);
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    var button = t && t.closest ? t.closest('button') : null;
+    if (!button) return;
+    var win = dialogWindow(button);
+    if (!isSparklineDialog(win)) return;
+
+    var wrapper = button.closest('.ui-pushbutton-wrapper');
+    var wrapperId = wrapper ? wrapper.id : '';
+    if (wrapperId === 'btnInputRange') {
+      focusRangeEdit('edInputRange');
+    } else if (wrapperId === 'btnOutputRange') {
+      focusRangeEdit('edOutputRange');
+    } else if (button.id === 'ok-button') {
+      var input = win.querySelector('#edInputRange-input');
+      var output = win.querySelector('#edOutputRange-input');
+      if (!input || !output || !input.value.trim() || !output.value.trim()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }
+  }, true);
+
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.tagName || t.tagName !== 'INPUT') return;
+    var win = dialogWindow(t);
+    if (!isSparklineDialog(win)) return;
+    syncOkButton(win);
+  }, true);
+
+  var initialized = new WeakSet();
+
+  function initSparklineDialog(win) {
+    if (!isSparklineDialog(win) || initialized.has(win)) return;
+    var input = win.querySelector('#edInputRange-input');
+    var output = win.querySelector('#edOutputRange-input');
+    if (!input || !output) return;
+    initialized.add(win);
+
+    // A blank field must be reported to core as an invalid range instead of
+    // leaving its default ScRange (A1) marked valid.
+    var blanks = [];
+    if (!input.value.trim()) blanks.push('edInputRange');
+    if (!output.value.trim()) blanks.push('edOutputRange');
+    if (blanks.length) {
+      syncOkButton(win);
+      window.setTimeout(function () {
+        blanks.forEach(function (editId) {
+          focusRangeEdit(editId);
+          window.setTimeout(function () {
+            sendRangeText(editId, '');
+          }, 120);
+        });
+      }, 60);
+    }
+  }
+
+  function scanDialogs() {
+    var dialogs = document.querySelectorAll('.jsdialog-window');
+    for (var i = 0; i < dialogs.length; i++) {
+      var win = dialogs[i];
+      if (isSparklineDialog(win)) {
+        initSparklineDialog(win);
+        syncOkButton(win);
+      }
+    }
+  }
+
+  if (document.documentElement) {
+    var observer = new MutationObserver(scanDialogs);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  }
+  window.setInterval(scanDialogs, 300);
+  scanDialogs();
+})();
