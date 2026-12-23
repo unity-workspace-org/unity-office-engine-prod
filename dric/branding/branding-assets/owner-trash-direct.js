@@ -239,9 +239,9 @@
 		if (modalMode === mode && modal.classList.contains('unity-show')) return;
 		modalMode = mode;
 		var ownerTrash = mode === 'owner-trashed';
-		modalEls.title.textContent = ownerTrash ? "File is in owner's trash" : 'Access removed';
+		modalEls.title.textContent = ownerTrash ? 'File is in trash' : 'Access removed';
 		modalEls.desc.textContent = ownerTrash
-			? 'You will soon permanently lose access to this file.'
+			? "This file is in the owner's trash and will be permanently deleted when the owner empties their trash. Previously saved copies remain available in your personal space."
 			: 'Your access to this file was removed by its owner. Previously saved copies remain available in your personal space.';
 		modalEls.file.textContent = title || '';
 		setError('');
