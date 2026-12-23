@@ -6052,6 +6052,17 @@ window.addEventListener('message', function(e) {
     sendDialogEvent(win.id, { id: container.id, cmd: 'grab_focus', data: '', type: 'edit' });
   }, true);
 
+  document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT') return;
+    var container = t.closest ? t.closest('.ui-edit-container') : null;
+    if (!container) return;
+    if (container.id !== 'edInputRange' && container.id !== 'edOutputRange') return;
+    var win = dialogWindow(container);
+    if (!isSparklineDialog(win)) return;
+    sendDialogEvent(win.id, { id: container.id, cmd: 'grab_focus', data: '', type: 'edit' });
+  }, true);
+
   document.addEventListener('click', function (e) {
     var t = e.target;
     var button = t && t.closest ? t.closest('button') : null;
@@ -6099,14 +6110,16 @@ window.addEventListener('message', function(e) {
     if (!output.value.trim()) blanks.push('edOutputRange');
     if (blanks.length) {
       syncOkButton(win);
-      window.setTimeout(function () {
-        blanks.forEach(function (editId) {
-          focusRangeEdit(editId);
-          window.setTimeout(function () {
-            sendRangeText(editId, '');
-          }, 120);
-        });
-      }, 60);
+      var step = function (index) {
+        if (index >= blanks.length) return;
+        var editId = blanks[index];
+        focusRangeEdit(editId);
+        window.setTimeout(function () {
+          sendRangeText(editId, '');
+          window.setTimeout(function () { step(index + 1); }, 80);
+        }, 150);
+      };
+      window.setTimeout(function () { step(0); }, 60);
     }
   }
 
