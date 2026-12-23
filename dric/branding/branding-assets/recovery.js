@@ -15,7 +15,7 @@
 
 	window.__UNITY_RECOVERY_ACTIVE = true;
 
-	var VERSION = '20261217-tokenroom';
+	var VERSION = '20261223-singlemodal1';
 	var RECOVERY_KEY = 'unity_editor_recovery_at_v2';
 	var COUNT_KEY = 'unity_editor_recovery_count_v2';
 	var MAX_ATTEMPTS = 2;
@@ -64,6 +64,7 @@
 					if (!text) return;
 					var match = /var\s+VERSION\s*=\s*['"]([^'"]+)['"]/.exec(text);
 					if (match && match[1] && match[1] !== VERSION) {
+						if (ownerTrashModalActive()) return;
 						shellReloading = true;
 						try {
 							sessionStorage.setItem('unity_editor_shell_reload', match[1]);
@@ -156,6 +157,19 @@
 			return parsed.toString();
 		} catch (e) {
 			return url + (url.indexOf('?') === -1 ? '?' : '&') + 'readonly=1';
+		}
+	}
+
+	function ownerTrashModalActive() {
+		try {
+			if (window.__unityOwnerTrashModal) return true;
+			var el = document.getElementById('unity-owner-trash-overlay');
+			if (!el) return false;
+			if (el.classList.contains('unity-show')) return true;
+			var cs = window.getComputedStyle(el);
+			return cs.display !== 'none' && cs.visibility !== 'hidden';
+		} catch (e) {
+			return false;
 		}
 	}
 
@@ -254,6 +268,7 @@
 	}
 
 	function showReconnecting(message) {
+		if (ownerTrashModalActive()) return;
 		var el = overlay();
 		el.innerHTML =
 			'<div class="unity-reconnect-card">' +
@@ -264,6 +279,7 @@
 	}
 
 	function showFallback(title, message, allowReadonly, retryUrl) {
+		if (ownerTrashModalActive()) return;
 		var el = overlay();
 		var retry = retryUrl || '';
 		el.innerHTML =
@@ -294,6 +310,7 @@
 	}
 
 	function go(reason, attempt) {
+		if (ownerTrashModalActive()) return;
 		var target = reason === 'lock' ? currentEditorUrl() : reopenUrl();
 		if (!target) {
 			showFallback(
@@ -317,21 +334,31 @@
 			// Give the old socket a little longer to release on the second try.
 			var delay = attempt >= 1 ? 2200 : 1200;
 			showReconnecting('Your last saved version is safe. Reloading the editor\u2026');
-			window.setTimeout(function () { window.location.reload(); }, delay);
+			window.setTimeout(function () {
+				if (ownerTrashModalActive()) return;
+				window.location.reload();
+			}, delay);
 			return;
 		}
 
 		if (attempt === 1) {
 			showReconnecting('Your last saved version is safe. Reopening the editor\u2026');
-			window.setTimeout(function () { window.location.replace(target); }, 800);
+			window.setTimeout(function () {
+				if (ownerTrashModalActive()) return;
+				window.location.replace(target);
+			}, 800);
 		} else {
 			// First attempt is fully silent: the browser only shows the normal
 			// editor loading screen.
-			window.setTimeout(function () { window.location.replace(target); }, 250);
+			window.setTimeout(function () {
+				if (ownerTrashModalActive()) return;
+				window.location.replace(target);
+			}, 250);
 		}
 	}
 
 	function recover(reason) {
+		if (ownerTrashModalActive()) return;
 		var now = Date.now();
 		if (now - lastRecoveryAt < COALESCE_MS) return;
 		lastRecoveryAt = now;
@@ -366,6 +393,7 @@
 
 	function handleEditorError(error) {
 		if (!error || !error.msg) return false;
+		if (ownerTrashModalActive()) return true;
 		var reason = classify(error.msg);
 		if (!reason) return false;
 		recover(reason);
@@ -376,6 +404,7 @@
 	window.UnityOffice.version = VERSION;
 	window.UnityOffice.handleEditorError = handleEditorError;
 	window.UnityOffice.onEditorDisconnected = function (detail) {
+		if (ownerTrashModalActive()) return true;
 		var message = detail && detail.message ? detail.message : '';
 		var reason = classify(message) || 'connect';
 		recover(reason);
@@ -461,6 +490,7 @@
 			if (modal && modal.isConnected) {
 				try { modal.remove(); } catch (e) {}
 			}
+			if (ownerTrashModalActive()) return true;
 			if (isLock) {
 				recover('lock');
 			} else {

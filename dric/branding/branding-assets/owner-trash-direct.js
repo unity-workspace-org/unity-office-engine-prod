@@ -5,8 +5,8 @@
  * Polls the portal's /api/documents/resolve while the editor is open and
  * renders the Google-Docs-style owner-trash warning modal directly in the
  * Collabora shell:
- *   - shared file moved to owner's trash: blocking modal with Make a copy
- *   - owner permanently deletes it: keeps the owner-trash modal + copy path
+ *   - shared file moved to owner's trash: blocking warning modal
+ *   - owner permanently deletes it: keeps the owner-trash warning modal
  *   - owner restores it: closes the modal and reopens the editor with edit
  *     permission when the old tab was opened read-only
  *   - access removed without owner trash: Access removed modal
@@ -228,6 +228,14 @@
 	function showModal(mode) {
 		if (!document.body) return;
 		createModal();
+		// Keep the owner-trash / access-removed card as the single blocking
+		// modal. A revoked share or dead WOPI session can also trigger the
+		// recovery shell underneath; suppress and remove that duplicate card.
+		window.__unityOwnerTrashModal = mode;
+		var recoveryOverlay = document.getElementById('unity-reconnect-overlay');
+		if (recoveryOverlay && recoveryOverlay.parentNode) {
+			recoveryOverlay.parentNode.removeChild(recoveryOverlay);
+		}
 		if (modalMode === mode && modal.classList.contains('unity-show')) return;
 		modalMode = mode;
 		var ownerTrash = mode === 'owner-trashed';
@@ -244,6 +252,7 @@
 		if (!modal) return;
 		modal.classList.remove('unity-show');
 		modalMode = '';
+		window.__unityOwnerTrashModal = '';
 	}
 
 	function check() {
