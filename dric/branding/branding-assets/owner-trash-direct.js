@@ -145,6 +145,9 @@
 	var modalEls = null;
 	var seenOwnerTrashed = markerGet();
 	var hadOwnerTrash = false;
+	var isOwnerView = false;
+	var modalIsOwner = false;
+	var restoring = false;
 	var inFlight = false;
 	var cancelled = false;
 
@@ -153,9 +156,9 @@
 		var style = document.createElement('style');
 		style.id = 'unity-owner-trash-style';
 		style.textContent = [
-			'#unity-owner-trash-overlay{--uot-overlay:rgba(15,23,42,.35);--uot-card-bg:#ffffff;--uot-card-fg:#18181b;--uot-card-border:rgba(0,0,0,.1);--uot-shadow:0 24px 60px rgba(15,23,42,.22);--uot-icon-bg:#fffbeb;--uot-icon-fg:#d97706;--uot-title:#18181b;--uot-desc:#52525b;--uot-file:#71717a;--uot-error:#dc2626;--uot-home-fg:#52525b;--uot-home-hover-fg:#18181b;--uot-home-hover-bg:#f4f4f5;--uot-copy-bg:#2563eb;--uot-copy-hover-bg:#1d4ed8;--uot-copy-fg:#ffffff;--uot-focus:#3b82f6;color-scheme:light;position:fixed;inset:0;z-index:2147483600;display:none;align-items:center;justify-content:center;padding:16px;background:var(--uot-overlay);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;transition:background-color .18s ease;}',
-			'html[data-theme="dark"] #unity-owner-trash-overlay,html[data-bg-theme="dark"] #unity-owner-trash-overlay{--uot-overlay:rgba(0,0,0,.55);--uot-card-bg:#18181b;--uot-card-fg:#fafafa;--uot-card-border:rgba(255,255,255,.1);--uot-shadow:0 24px 60px rgba(0,0,0,.55);--uot-icon-bg:rgba(245,158,11,.12);--uot-icon-fg:#fbbf24;--uot-title:#fafafa;--uot-desc:#a1a1aa;--uot-file:#a1a1aa;--uot-error:#f87171;--uot-home-fg:#a1a1aa;--uot-home-hover-fg:#ffffff;--uot-home-hover-bg:rgba(255,255,255,.08);--uot-copy-bg:#3b82f6;--uot-copy-hover-bg:#2563eb;--uot-copy-fg:#ffffff;--uot-focus:#60a5fa;color-scheme:dark;}',
-			'@media (prefers-color-scheme:dark){html:not([data-theme="light"]):not([data-bg-theme="light"]) #unity-owner-trash-overlay{--uot-overlay:rgba(0,0,0,.55);--uot-card-bg:#18181b;--uot-card-fg:#fafafa;--uot-card-border:rgba(255,255,255,.1);--uot-shadow:0 24px 60px rgba(0,0,0,.55);--uot-icon-bg:rgba(245,158,11,.12);--uot-icon-fg:#fbbf24;--uot-title:#fafafa;--uot-desc:#a1a1aa;--uot-file:#a1a1aa;--uot-error:#f87171;--uot-home-fg:#a1a1aa;--uot-home-hover-fg:#ffffff;--uot-home-hover-bg:rgba(255,255,255,.08);--uot-copy-bg:#3b82f6;--uot-copy-hover-bg:#2563eb;--uot-copy-fg:#ffffff;--uot-focus:#60a5fa;color-scheme:dark;}}',
+			'#unity-owner-trash-overlay{--uot-overlay:rgba(15,23,42,.35);--uot-card-bg:#ffffff;--uot-card-fg:#18181b;--uot-card-border:rgba(0,0,0,.1);--uot-shadow:0 24px 60px rgba(15,23,42,.22);--uot-icon-bg:#fffbeb;--uot-icon-fg:#d97706;--uot-title:#18181b;--uot-desc:#52525b;--uot-file:#71717a;--uot-error:#dc2626;--uot-home-fg:#52525b;--uot-home-hover-fg:#18181b;--uot-home-hover-bg:#f4f4f5;--uot-copy-bg:#2563eb;--uot-copy-hover-bg:#1d4ed8;--uot-copy-fg:#ffffff;--uot-link-fg:#1a73e8;--uot-link-hover:#174ea6;--uot-link-hover-bg:rgba(26,115,232,.08);--uot-focus:#3b82f6;color-scheme:light;position:fixed;inset:0;z-index:2147483600;display:none;align-items:center;justify-content:center;padding:16px;background:var(--uot-overlay);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;transition:background-color .18s ease;}',
+			'html[data-theme="dark"] #unity-owner-trash-overlay,html[data-bg-theme="dark"] #unity-owner-trash-overlay{--uot-overlay:rgba(0,0,0,.55);--uot-card-bg:#18181b;--uot-card-fg:#fafafa;--uot-card-border:rgba(255,255,255,.1);--uot-shadow:0 24px 60px rgba(0,0,0,.55);--uot-icon-bg:rgba(245,158,11,.12);--uot-icon-fg:#fbbf24;--uot-title:#fafafa;--uot-desc:#a1a1aa;--uot-file:#a1a1aa;--uot-error:#f87171;--uot-home-fg:#a1a1aa;--uot-home-hover-fg:#ffffff;--uot-home-hover-bg:rgba(255,255,255,.08);--uot-copy-bg:#3b82f6;--uot-copy-hover-bg:#2563eb;--uot-copy-fg:#ffffff;--uot-link-fg:#8ab4f8;--uot-link-hover:#aecbfa;--uot-link-hover-bg:rgba(138,180,248,.12);--uot-focus:#60a5fa;color-scheme:dark;}',
+			'@media (prefers-color-scheme:dark){html:not([data-theme="light"]):not([data-bg-theme="light"]) #unity-owner-trash-overlay{--uot-overlay:rgba(0,0,0,.55);--uot-card-bg:#18181b;--uot-card-fg:#fafafa;--uot-card-border:rgba(255,255,255,.1);--uot-shadow:0 24px 60px rgba(0,0,0,.55);--uot-icon-bg:rgba(245,158,11,.12);--uot-icon-fg:#fbbf24;--uot-title:#fafafa;--uot-desc:#a1a1aa;--uot-file:#a1a1aa;--uot-error:#f87171;--uot-home-fg:#a1a1aa;--uot-home-hover-fg:#ffffff;--uot-home-hover-bg:rgba(255,255,255,.08);--uot-copy-bg:#3b82f6;--uot-copy-hover-bg:#2563eb;--uot-copy-fg:#ffffff;--uot-link-fg:#8ab4f8;--uot-link-hover:#aecbfa;--uot-link-hover-bg:rgba(138,180,248,.12);--uot-focus:#60a5fa;color-scheme:dark;}}',
 			'#unity-owner-trash-overlay.unity-show{display:flex;}',
 			'#unity-owner-trash-card{width:min(440px,100%);box-sizing:border-box;background:var(--uot-card-bg);color:var(--uot-card-fg);border:1px solid var(--uot-card-border);border-radius:24px;padding:24px;box-shadow:var(--uot-shadow);transition:background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease;}',
 			'#unity-owner-trash-icon{width:40px;height:40px;border-radius:12px;background:var(--uot-icon-bg);color:var(--uot-icon-fg);display:flex;align-items:center;justify-content:center;margin-bottom:12px;transition:background-color .18s ease,color .18s ease;}',
@@ -169,6 +172,11 @@
 			'#unity-owner-trash-overlay .unity-owner-trash-btn:disabled{opacity:.6;cursor:default;}',
 			'#unity-owner-trash-overlay #unity-owner-trash-home{background-color:var(--uot-copy-bg) !important;color:var(--uot-copy-fg) !important;padding:0 16px !important;margin-right:auto !important;box-shadow:0 1px 2px rgba(15,23,42,.12) !important;}',
 			'#unity-owner-trash-overlay #unity-owner-trash-home:hover:not(:disabled){background-color:var(--uot-copy-hover-bg) !important;color:var(--uot-copy-fg) !important;}',
+			'#unity-owner-trash-overlay #unity-owner-trash-restore{display:none;background-color:var(--uot-copy-bg) !important;color:var(--uot-copy-fg) !important;margin-left:auto !important;box-shadow:0 1px 2px rgba(15,23,42,.12) !important;}',
+			'#unity-owner-trash-overlay #unity-owner-trash-restore:hover:not(:disabled){background-color:var(--uot-copy-hover-bg) !important;}',
+			'#unity-owner-trash-overlay.unity-is-owner #unity-owner-trash-restore{display:inline-flex;}',
+			'#unity-owner-trash-overlay.unity-is-owner #unity-owner-trash-home{background-color:transparent !important;color:var(--uot-link-fg) !important;padding:0 12px !important;box-shadow:none !important;}',
+			'#unity-owner-trash-overlay.unity-is-owner #unity-owner-trash-home:hover:not(:disabled){background-color:var(--uot-link-hover-bg) !important;color:var(--uot-link-hover) !important;}',
 			'#unity-owner-trash-overlay #unity-owner-trash-copy{background-color:var(--uot-copy-bg) !important;color:var(--uot-copy-fg) !important;margin-left:auto !important;box-shadow:0 1px 2px rgba(15,23,42,.12) !important;}',
 			'#unity-owner-trash-overlay #unity-owner-trash-copy:hover:not(:disabled){background-color:var(--uot-copy-hover-bg) !important;}',
 			'.unity-owner-trash-spin{width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;display:inline-block;animation:unity-owner-trash-spin .8s linear infinite;}',
@@ -196,6 +204,7 @@
 				'<div id="unity-owner-trash-error" role="alert"></div>' +
 				'<div id="unity-owner-trash-footer">' +
 					'<button type="button" id="unity-owner-trash-home" class="unity-owner-trash-btn"></button>' +
+					'<button type="button" id="unity-owner-trash-restore" class="unity-owner-trash-btn"></button>' +
 				'</div>' +
 			'</div>';
 		(document.body || document.documentElement).appendChild(overlay);
@@ -205,10 +214,13 @@
 			desc: overlay.querySelector('#unity-owner-trash-desc'),
 			file: overlay.querySelector('#unity-owner-trash-file'),
 			error: overlay.querySelector('#unity-owner-trash-error'),
-			home: overlay.querySelector('#unity-owner-trash-home')
+			home: overlay.querySelector('#unity-owner-trash-home'),
+			restore: overlay.querySelector('#unity-owner-trash-restore')
 		};
 		modalEls.home.textContent = 'Go to home screen';
 		modalEls.home.addEventListener('click', function () { navigate('/'); });
+		modalEls.restore.textContent = 'Take out of trash';
+		modalEls.restore.addEventListener('click', restoreFromTrash);
 		overlay.addEventListener('click', function (e) { e.stopPropagation(); });
 		overlay.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
 		document.addEventListener('keydown', function (e) {
@@ -225,7 +237,52 @@
 		modalEls.error.textContent = message || '';
 		modalEls.error.style.display = message ? 'block' : 'none';
 	}
-	function showModal(mode) {
+	function setDescription(parts) {
+		if (!modalEls) return;
+		modalEls.desc.textContent = '';
+		parts.forEach(function (text, index) {
+			var span = document.createElement('span');
+			span.style.display = 'block';
+			if (index > 0) span.style.marginTop = '10px';
+			span.textContent = text;
+			modalEls.desc.appendChild(span);
+		});
+	}
+	function restoreFromTrash() {
+		if (restoring || !modalEls) return;
+		restoring = true;
+		modalEls.home.disabled = true;
+		modalEls.restore.disabled = true;
+		modalEls.restore.textContent = 'Taking out…';
+		setError('');
+		fetch(apiUrl('/api/documents/trash/restore'), {
+			method: 'POST',
+			credentials: 'include',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ fileId: fileId, fileName: title || '' })
+		})
+			.then(function (res) {
+				if (!res.ok) {
+					return res.json().catch(function () { return {}; }).then(function (data) {
+						throw new Error((data && data.error) || 'Failed to restore document');
+					});
+				}
+				markerSet(false);
+				window.location.reload();
+			})
+			.catch(function (err) {
+				setError(err && err.message ? err.message : 'Failed to restore document');
+			})
+			.finally(function () {
+				restoring = false;
+				if (modalEls) {
+					modalEls.home.disabled = false;
+					modalEls.restore.disabled = false;
+					modalEls.restore.textContent = 'Take out of trash';
+				}
+			});
+	}
+	function showModal(mode, isOwner) {
 		if (!document.body) return;
 		createModal();
 		// Keep the owner-trash / access-removed card as the single blocking
@@ -236,14 +293,28 @@
 		if (recoveryOverlay && recoveryOverlay.parentNode) {
 			recoveryOverlay.parentNode.removeChild(recoveryOverlay);
 		}
-		if (modalMode === mode && modal.classList.contains('unity-show')) return;
-		modalMode = mode;
 		var ownerTrash = mode === 'owner-trashed';
+		var ownerView = ownerTrash && isOwner === true;
+		if (modalMode === mode && modalIsOwner === ownerView && modal.classList.contains('unity-show')) return;
+		modalMode = mode;
+		modalIsOwner = ownerView;
+		modal.classList.toggle('unity-is-owner', ownerView);
 		modalEls.title.textContent = ownerTrash ? 'File is in trash' : 'Access removed';
-		modalEls.desc.textContent = ownerTrash
-			? "This file is in the owner's trash and will be permanently deleted when the owner empties their trash. Previously saved copies remain available in your personal space."
-			: 'Your access to this file was removed by its owner. Previously saved copies remain available in your personal space.';
-		modalEls.file.textContent = title || '';
+		if (ownerView) {
+			setDescription([
+				'"' + (title || 'This file') + '" will be deleted forever after 30 days. If this file is shared, contributors can still make a copy of it until it\'s permanently deleted.',
+				'To access this file, take it out of the trash.'
+			]);
+			modalEls.file.style.display = 'none';
+		} else {
+			setDescription([
+				ownerTrash
+					? "This file is in the owner's trash and will be permanently deleted when the owner empties their trash."
+					: 'Your access to this file was removed by its owner. Previously saved copies remain available in your personal space.'
+			]);
+			modalEls.file.textContent = title || '';
+			modalEls.file.style.display = 'block';
+		}
 		setError('');
 		modal.classList.add('unity-show');
 	}
@@ -251,7 +322,9 @@
 	function hideModal() {
 		if (!modal) return;
 		modal.classList.remove('unity-show');
+		modal.classList.remove('unity-is-owner');
 		modalMode = '';
+		modalIsOwner = false;
 		window.__unityOwnerTrashModal = '';
 	}
 
@@ -271,21 +344,23 @@
 			})
 			.then(function (data) {
 				if (!data || cancelled) return;
+				if (typeof data.isOwner === 'boolean') isOwnerView = data.isOwner;
 				var ownerTrashed = data.ownerTrashed === true;
 				var unavailable = data.unavailable === true;
 				if (ownerTrashed) {
 					seenOwnerTrashed = true;
 					hadOwnerTrash = true;
 					markerSet(true);
-					showModal('owner-trashed');
+					showModal('owner-trashed', isOwnerView);
 					return;
 				}
 				if (unavailable) {
 					if (seenOwnerTrashed || markerGet()) {
 						hadOwnerTrash = true;
-						showModal('owner-trashed');
+						showModal('owner-trashed', isOwnerView);
 					} else {
-						showModal('access-removed');
+						isOwnerView = false;
+						showModal('access-removed', false);
 					}
 					return;
 				}
@@ -293,6 +368,7 @@
 				var wasTrashed = hadOwnerTrash || modalMode === 'owner-trashed' || isReadOnlyPermission();
 				hideModal();
 				seenOwnerTrashed = false;
+				isOwnerView = false;
 				if (data.resolved === true) markerSet(false);
 				hadOwnerTrash = false;
 				if (data.resolved === true) {
