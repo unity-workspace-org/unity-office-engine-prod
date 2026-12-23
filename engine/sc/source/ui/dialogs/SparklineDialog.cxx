@@ -130,8 +130,13 @@ SparklineDialog::SparklineDialog(SfxBindings* pBindings, SfxChildWindow* pChildW
 
     setupValues();
 
-    mxOutputRangeEdit->GrabFocus();
     mxButtonOk->set_sensitive(checkValidInputOutput());
+    if (mbEditMode)
+        mxButtonOk->GrabFocus();
+    else if (maOutputRange.IsValid() && !maInputRange.IsValid())
+        mxInputRangeEdit->GrabFocus();
+    else
+        mxOutputRangeEdit->GrabFocus();
 }
 
 SparklineDialog::~SparklineDialog() = default;
@@ -162,12 +167,13 @@ void SparklineDialog::setupValues()
     }
     else
     {
-        // When selection empty - pre-fill output range (user selected target for sparkline)
-        // When selection non-empty - pre-fill input range (user selected source for sparkline)
+        // Empty or single-cell selection is a target cell for the sparkline, so pre-fill
+        // the output range. A multi-cell selection containing data is the source range.
         bool bSelectionEmpty = mrDocument.IsEmptyData(
             aSelectionRange.aStart.Col(), aSelectionRange.aStart.Row(), aSelectionRange.aEnd.Col(),
             aSelectionRange.aEnd.Row(), aSelectionRange.aStart.Tab());
-        if (bSelectionEmpty)
+        bool bSingleCell = aSelectionRange.aStart == aSelectionRange.aEnd;
+        if (bSelectionEmpty || bSingleCell)
         {
             maOutputRange = aSelectionRange;
             OUString aString
@@ -283,6 +289,21 @@ void SparklineDialog::SetActive()
     RefInputDone();
 }
 
+void SparklineDialog::RefInputStart(formula::RefEdit* pEdit, formula::RefButton* pButton)
+{
+    // The range picker button may be clicked without the corresponding entry
+    // receiving a focus event (notably in the browser UI), so track the active
+    // edit from the button's own reference instead of relying on focus alone.
+    if (pEdit == mxInputRangeEdit.get())
+        mpActiveEdit = mxInputRangeEdit.get();
+    else if (pEdit == mxOutputRangeEdit.get())
+        mpActiveEdit = mxOutputRangeEdit.get();
+    else
+        mpActiveEdit = pEdit;
+
+    ScAnyRefDlgController::RefInputStart(pEdit, pButton);
+}
+
 void SparklineDialog::SetReference(const ScRange& rReferenceRange, ScDocument& rDocument)
 {
     if (mpActiveEdit)
@@ -351,39 +372,36 @@ IMPL_LINK_NOARG(SparklineDialog, LoseButtonFocusHandler, formula::RefButton&, vo
     mbDialogLostFocus = !m_xDialog->has_toplevel_focus();
 }
 
-IMPL_LINK_NOARG(SparklineDialog, RefInputModifyHandler, formula::RefEdit&, void)
+IMPL_LINK(SparklineDialog, RefInputModifyHandler, formula::RefEdit&, rEdit, void)
 {
-    if (mpActiveEdit)
+    mpActiveEdit = &rEdit;
+
+    ScRangeList aRangeList;
+    bool bValid = ParseWithNames(aRangeList, rEdit.GetText(), mrDocument);
+    const ScRange* pRange = (bValid && aRangeList.size() == 1) ? &aRangeList[0] : nullptr;
+
+    if (mxInputRangeEdit.get() == &rEdit)
     {
-        if (mpActiveEdit == mxInputRangeEdit.get())
+        if (pRange)
         {
-            ScRangeList aRangeList;
-            bool bValid = ParseWithNames(aRangeList, mxInputRangeEdit->GetText(), mrDocument);
-            const ScRange* pRange = (bValid && aRangeList.size() == 1) ? &aRangeList[0] : nullptr;
-            if (pRange)
-            {
-                maInputRange = *pRange;
-                mxInputRangeEdit->StartUpdateData();
-            }
-            else
-            {
-                maInputRange = ScRange(ScAddress::INITIALIZE_INVALID);
-            }
+            maInputRange = *pRange;
+            mxInputRangeEdit->StartUpdateData();
         }
-        else if (mpActiveEdit == mxOutputRangeEdit.get())
+        else
         {
-            ScRangeList aRangeList;
-            bool bValid = ParseWithNames(aRangeList, mxOutputRangeEdit->GetText(), mrDocument);
-            const ScRange* pRange = (bValid && aRangeList.size() == 1) ? &aRangeList[0] : nullptr;
-            if (pRange)
-            {
-                maOutputRange = *pRange;
-                mxOutputRangeEdit->StartUpdateData();
-            }
-            else
-            {
-                maOutputRange = ScRange(ScAddress::INITIALIZE_INVALID);
-            }
+            maInputRange = ScRange(ScAddress::INITIALIZE_INVALID);
+        }
+    }
+    else if (mxOutputRangeEdit.get() == &rEdit)
+    {
+        if (pRange)
+        {
+            maOutputRange = *pRange;
+            mxOutputRangeEdit->StartUpdateData();
+        }
+        else
+        {
+            maOutputRange = ScRange(ScAddress::INITIALIZE_INVALID);
         }
     }
 
@@ -394,6 +412,8 @@ IMPL_LINK(SparklineDialog, ButtonClicked, weld::Button&, rButton, void)
 {
     if (mxButtonOk.get() == &rButton)
     {
+        if (!checkValidInputOutput())
+            return;
         perform();
         response(RET_OK);
     }
@@ -441,13 +461,13 @@ IMPL_LINK_NOARG(SparklineDialog, SelectSparklineType, weld::ComboBox&, void)
     }
     switch (mxDisplayEmptyGap->get_active())
     {
-        case 1:
+        case 0:
             maAttributes.setDisplayEmptyCellsAs(sc::DisplayEmptyCellsAs::Gap);
             break;
-        case 2:
+        case 1:
             maAttributes.setDisplayEmptyCellsAs(sc::DisplayEmptyCellsAs::Zero);
             break;
-        case 3:
+        case 2:
             maAttributes.setDisplayEmptyCellsAs(sc::DisplayEmptyCellsAs::Span);
             break;
     }

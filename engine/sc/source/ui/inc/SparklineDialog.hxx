@@ -27,8 +27,8 @@ private:
     ScViewData& mrViewData;
     ScDocument& mrDocument;
 
-    ScRange maInputRange;
-    ScRange maOutputRange;
+    ScRange maInputRange = ScRange(ScAddress::INITIALIZE_INVALID);
+    ScRange maOutputRange = ScRange(ScAddress::INITIALIZE_INVALID);
 
     formula::RefEdit* mpActiveEdit;
     bool mbDialogLostFocus;
@@ -95,6 +95,9 @@ private:
 
     void setupValues();
     void setInputSelection();
+
+    virtual void RefInputStart(formula::RefEdit* pEdit,
+                               formula::RefButton* pButton = nullptr) override;
 
     void perform();
     bool checkValidInputOutput();

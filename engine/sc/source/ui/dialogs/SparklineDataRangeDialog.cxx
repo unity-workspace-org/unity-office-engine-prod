@@ -77,9 +77,9 @@ void SparklineDataRangeDialog::setupValues()
                 = maDataRange.Format(mrDocument, ScRefFlags::VALID | ScRefFlags::TAB_3D,
                                      mrDocument.GetAddressConvention());
             mxDataRangeEdit->SetRefString(aString);
-            mxButtonOk->set_sensitive(true);
         }
     }
+    mxButtonOk->set_sensitive(mpSparkline && maDataRange.IsValid());
 }
 
 void SparklineDataRangeDialog::Close()
@@ -102,6 +102,12 @@ void SparklineDataRangeDialog::SetActive()
     RefInputDone();
 }
 
+void SparklineDataRangeDialog::RefInputStart(formula::RefEdit* pEdit, formula::RefButton* pButton)
+{
+    mpActiveEdit = pEdit;
+    ScAnyRefDlgController::RefInputStart(pEdit, pButton);
+}
+
 void SparklineDataRangeDialog::SetReference(const ScRange& rReferenceRange, ScDocument& rDocument)
 {
     if (mpActiveEdit)
@@ -120,6 +126,8 @@ void SparklineDataRangeDialog::SetReference(const ScRange& rReferenceRange, ScDo
             mxDataRangeEdit->SetRefString(aString);
         }
     }
+
+    mxButtonOk->set_sensitive(mpSparkline && maDataRange.IsValid());
 }
 
 IMPL_LINK(SparklineDataRangeDialog, EditFocusHandler, formula::RefEdit&, rEdit, void)
@@ -154,32 +162,32 @@ IMPL_LINK_NOARG(SparklineDataRangeDialog, LoseButtonFocusHandler, formula::RefBu
     mbDialogLostFocus = !m_xDialog->has_toplevel_focus();
 }
 
-IMPL_LINK_NOARG(SparklineDataRangeDialog, RefInputModifyHandler, formula::RefEdit&, void)
+IMPL_LINK(SparklineDataRangeDialog, RefInputModifyHandler, formula::RefEdit&, rEdit, void)
 {
-    if (mpActiveEdit)
+    mpActiveEdit = &rEdit;
+
+    ScRangeList aRangeList;
+    bool bValid = ParseWithNames(aRangeList, rEdit.GetText(), mrDocument);
+    const ScRange* pRange = (bValid && aRangeList.size() == 1) ? &aRangeList[0] : nullptr;
+    if (pRange)
     {
-        if (mpActiveEdit == mxDataRangeEdit.get())
-        {
-            ScRangeList aRangeList;
-            bool bValid = ParseWithNames(aRangeList, mxDataRangeEdit->GetText(), mrDocument);
-            const ScRange* pRange = (bValid && aRangeList.size() == 1) ? &aRangeList[0] : nullptr;
-            if (pRange)
-            {
-                maDataRange = *pRange;
-                mxDataRangeEdit->StartUpdateData();
-            }
-            else
-            {
-                maDataRange = ScRange(ScAddress::INITIALIZE_INVALID);
-            }
-        }
+        maDataRange = *pRange;
+        mxDataRangeEdit->StartUpdateData();
     }
+    else
+    {
+        maDataRange = ScRange(ScAddress::INITIALIZE_INVALID);
+    }
+
+    mxButtonOk->set_sensitive(mpSparkline && maDataRange.IsValid());
 }
 
 IMPL_LINK(SparklineDataRangeDialog, ButtonClicked, weld::Button&, rButton, void)
 {
     if (mxButtonOk.get() == &rButton)
     {
+        if (!mpSparkline || !maDataRange.IsValid())
+            return;
         perform();
         response(RET_OK);
     }

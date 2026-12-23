@@ -272,7 +272,14 @@ private:
 
         double nDelta = nMax - nMin;
         if (nDelta == 0)
-            return;
+        {
+            // All values are equal: draw a flat line in the middle of the cell
+            // instead of rendering nothing.
+            const double nMiddle = (nMin + nMax) / 2.0;
+            nMin = nMiddle - 1.0;
+            nMax = nMiddle + 1.0;
+            nDelta = nMax - nMin;
+        }
 
         std::vector<basegfx::B2DPolygon> aPolygons;
         aPolygons.emplace_back();
@@ -424,7 +431,12 @@ private:
 
         double nDelta = nMax - nMin;
         if (nDelta == 0)
-            return;
+        {
+            const double nMiddle = (nMin + nMax) / 2.0;
+            nMin = nMiddle - 1.0;
+            nMax = nMiddle + 1.0;
+            nDelta = nMax - nMin;
+        }
 
         basegfx::B2DPolygon aPolygon;
         basegfx::B2DHomMatrix aMatrix;

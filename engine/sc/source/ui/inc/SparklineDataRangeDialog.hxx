@@ -27,7 +27,7 @@ private:
 
     std::shared_ptr<sc::Sparkline> mpSparkline;
 
-    ScRange maDataRange;
+    ScRange maDataRange = ScRange(ScAddress::INITIALIZE_INVALID);
 
     formula::RefEdit* mpActiveEdit;
     bool mbDialogLostFocus;
@@ -47,6 +47,9 @@ private:
     DECL_LINK(RefInputModifyHandler, formula::RefEdit&, void);
 
     void setupValues();
+
+    virtual void RefInputStart(formula::RefEdit* pEdit,
+                               formula::RefButton* pButton = nullptr) override;
 
     void perform();
     bool checkValidInputOutput();
