@@ -133,6 +133,7 @@ if [ "$SKIP_STAGE" != "1" ]; then
   mkdir -p "$DIST/branding-assets"
   cp "$ROOT/dric/branding/branding-assets/cool-branded.html" "$DIST/branding-assets/cool-branded.html"
   cp "$ROOT/dric/branding/branding-assets/recovery.js" "$DIST/branding-assets/recovery.js"
+  cp "$ROOT/dric/branding/branding-assets/editor-access-gate.js" "$DIST/branding-assets/editor-access-gate.js"
   cp "$ROOT/dric/branding/branding-assets/owner-trash-direct.js" "$DIST/branding-assets/owner-trash-direct.js"
   if [ -f "$ROOT/dric/branding/branding-assets/image-manipulator.js" ]; then
     cp "$ROOT/dric/branding/branding-assets/image-manipulator.js" "$DIST/branding-assets/image-manipulator.js"
