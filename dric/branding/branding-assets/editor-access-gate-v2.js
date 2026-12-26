@@ -9,7 +9,8 @@
  *   - copied link to a file not shared with the viewer -> /share request form
  *   - token minted for another user -> /share request form (or opens with the
  *     viewer's own session when they already have access)
- *   - access revoked for this same user -> immediate Access removed modal
+ *   - access revoked after a previous share -> /share request form again,
+ *     matching Google Drive so the user can request access once more
  *
  * Because the check completes before the rest of the page is parsed, an
  * unauthorized viewer never enters the Collabora session, never shows up as
@@ -137,23 +138,13 @@
 	}
 	if (!data || data.allowed === true) return;
 
-	var mode = data.mode || 'access-removed';
 	if (data.redirectUrl) {
 		try { window.stop(); } catch (e) {}
 		window.location.replace(data.redirectUrl);
 		return;
 	}
-	// Access removed / owner unavailable: navigate to the portal's static
-	// blocking card before any Collabora script can execute. Using a real
-	// navigation keeps document lifecycle events clean and makes the block
-	// impossible to bypass by continuing to parse this page.
-	if (mode !== 'access-removed' && mode !== 'owner-unavailable') {
-		mode = 'owner-unavailable';
-	}
-	var cardUrl = new URL('/api/editor/access', portalOrigin + '/');
-	cardUrl.searchParams.set('mode', mode);
-	var cardTitle = data.title || title || '';
-	if (cardTitle) cardUrl.searchParams.set('title', String(cardTitle).slice(0, 300));
+	// The owner could not be resolved. Navigate to the portal's static fallback
+	// before any Collabora script can execute.
 	try { window.stop(); } catch (e) {}
-	window.location.replace(cardUrl.toString());
+	window.location.replace(new URL('/api/editor/access', portalOrigin + '/').toString());
 })();

@@ -9,7 +9,8 @@
  *   - owner permanently deletes it: keeps the owner-trash warning modal
  *   - owner restores it: closes the modal and reopens the editor with edit
  *     permission when the old tab was opened read-only
- *   - access removed without owner trash: Access removed modal
+ *   - access removed without owner trash: redirect to the portal's signed
+ *     /share access-request page so the recipient can ask for access again
  *
  * In iframe/page mode the React EditorNav owns this flow, so this script only
  * activates when it is the top-level document.
@@ -150,6 +151,7 @@
 	var restoring = false;
 	var inFlight = false;
 	var cancelled = false;
+	var accessRedirecting = false;
 
 	function ensureStyles() {
 		if (document.getElementById('unity-owner-trash-style')) return;
@@ -299,7 +301,7 @@
 		modalMode = mode;
 		modalIsOwner = ownerView;
 		modal.classList.toggle('unity-is-owner', ownerView);
-		modalEls.title.textContent = ownerTrash ? 'File is in trash' : 'Access removed';
+		modalEls.title.textContent = ownerTrash ? 'File is in trash' : 'File is in trash';
 		if (ownerView) {
 			setDescription([
 				'"' + (title || 'This file') + '" will be deleted forever after 30 days. If this file is shared, contributors can still make a copy of it until it\'s permanently deleted.',
@@ -317,6 +319,40 @@
 		}
 		setError('');
 		modal.classList.add('unity-show');
+	}
+
+	function redirectToAccessRequest() {
+		if (accessRedirecting || cancelled) return;
+		accessRedirecting = true;
+		var token = (extraParams && extraParams.get('token')) || initialParams.get('token') || '';
+		fetch(apiUrl('/api/editor/access'), {
+			method: 'POST',
+			credentials: 'include',
+			cache: 'no-store',
+			headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+			body: JSON.stringify({
+				fileId: fileId,
+				webdavPath: webdavPath,
+				title: title,
+				app: appName,
+				token: token
+			})
+		})
+			.then(function (res) {
+				if (!res.ok) throw new Error('access request lookup failed');
+				return res.json();
+			})
+			.then(function (data) {
+				if (cancelled) return;
+				if (data && data.redirectUrl) {
+					window.location.href = new URL(data.redirectUrl, portalOrigin).toString();
+					return;
+				}
+				accessRedirecting = false;
+			})
+			.catch(function () {
+				accessRedirecting = false;
+			});
 	}
 
 	function hideModal() {
@@ -360,7 +396,8 @@
 						showModal('owner-trashed', isOwnerView);
 					} else {
 						isOwnerView = false;
-						showModal('access-removed', false);
+						hideModal();
+						redirectToAccessRequest();
 					}
 					return;
 				}
